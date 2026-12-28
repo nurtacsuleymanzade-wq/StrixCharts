@@ -362,15 +362,27 @@
     frPop.querySelector("[data-fr-close]").onclick = function () { frPop.classList.add("hidden"); };
   }
 
-  // ================================================================== 3. MULTI-EXCHANGE LIQ HEATMAP
+  // ================================================================== 3. MULTI-EXCHANGE LIQ HEATMAP + TOUCH ALARMS
   var LIQ_LS = "strix.liq.v1";
-  var liqCfg = { on: false, showEst: true, showLive: true };
+  var liqCfg = {
+    on: false,
+    showEst: true,
+    showLive: true,
+    alarmInApp: true,
+    alarmTg: true,
+    alarmTolPct: 0.15,
+    alarmCooldownMin: 5
+  };
   try {
     var savedL = JSON.parse(localStorage.getItem(LIQ_LS) || "null");
     if (savedL) {
       liqCfg.on = !!savedL.on;
       if (typeof savedL.showEst === "boolean") liqCfg.showEst = savedL.showEst;
       if (typeof savedL.showLive === "boolean") liqCfg.showLive = savedL.showLive;
+      if (typeof savedL.alarmInApp === "boolean") liqCfg.alarmInApp = savedL.alarmInApp;
+      if (typeof savedL.alarmTg === "boolean") liqCfg.alarmTg = savedL.alarmTg;
+      if (isFinite(Number(savedL.alarmTolPct)) && Number(savedL.alarmTolPct) >= 0.02) liqCfg.alarmTolPct = Number(savedL.alarmTolPct);
+      if (isFinite(Number(savedL.alarmCooldownMin)) && Number(savedL.alarmCooldownMin) >= 1) liqCfg.alarmCooldownMin = Number(savedL.alarmCooldownMin);
     }
   } catch (e) {}
   function saveLiq() { try { localStorage.setItem(LIQ_LS, JSON.stringify(liqCfg)); } catch (e) {} }
@@ -381,6 +393,227 @@
   var liveEventsCount = 0, liveTotalUsd = 0;
   var wsSockets = {}; // name -> WebSocket
   var wsConnected = {}; // name -> boolean
+  var liqLastZones = { symbol: "", curPrice: 0, updatedAt: 0, shortZone: null, longZone: null };
+  var liqAlarmCooldowns = {}; // key -> timestamp ms
+  var liqAlarmLastMsg = "";
+  var liqAlarmLastTone = "";
+  var liqToastEl = null, liqToastTimer = null;
+
+  // --- Shared Live-Mode, Audio & Telegram Helpers ---
+  function isLiveMode() {
+    if (replayNow() !== null) return false;
+    var rpLive = document.getElementById("rp-live");
+    if (rpLive && rpLive.classList.contains("active")) return true;
+    var lvBar = document.getElementById("live-bar");
+    if (lvBar && !lvBar.classList.contains("hidden")) return true;
+    return false;
+  }
+
+  function getActiveTf() {
+    var act = document.querySelector("#timeframes .btn.active, #timeframes button.active");
+    if (act && act.textContent) return act.textContent.trim();
+    return (new URLSearchParams(location.search).get("tf") || "5m");
+  }
+
+  function nowTsiClock() {
+    return new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(11, 19) + " TSİ";
+  }
+
+  function readTgConfig() {
+    try {
+      var raw = localStorage.getItem("strix_tg_config_v1");
+      if (!raw) return { enabled: false, token: "", chatId: "", cooldownMin: 5 };
+      var j = JSON.parse(raw);
+      return {
+        enabled: !!j.enabled,
+        token: String(j.token || "").trim(),
+        chatId: String(j.chatId || "").trim(),
+        cooldownMin: Number(j.cooldownMin) || 5
+      };
+    } catch (e) {
+      return { enabled: false, token: "", chatId: "", cooldownMin: 5 };
+    }
+  }
+
+  async function sendTgAlert(text) {
+    var cfg = readTgConfig();
+    var t = cfg.token.replace(/\s+/g, "").replace(/^bot/i, "");
+    var c = cfg.chatId.replace(/\s+/g, "");
+    if (!t || !c) {
+      return { ok: false, missing: true, error: "TG Mesaj ayarında Bot Token / Chat ID eksik" };
+    }
+    var proxyErr = "";
+    try {
+      var resp = await fetch(apiUrl("/api/telegram"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: t, chat_id: c, text: text })
+      });
+      if (resp.status !== 404) {
+        var data = await resp.json().catch(function () { return {}; });
+        if (resp.ok && data.ok) return { ok: true };
+        proxyErr = data.detail || data.description || ("HTTP " + resp.status);
+        if (resp.status === 400) return { ok: false, error: proxyErr };
+      }
+    } catch (e) {
+      proxyErr = e && e.message ? e.message : String(e);
+    }
+    try {
+      var direct = await fetch("https://api.telegram.org/bot" + t + "/sendMessage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: c, text: text, disable_web_page_preview: true })
+      });
+      var d2 = await direct.json().catch(function () { return {}; });
+      if (direct.ok && d2.ok) return { ok: true };
+      var desc = String(d2.description || ("HTTP " + direct.status));
+      if (/chat not found|bot can't initiate/i.test(desc)) desc += " (Botuna /start yazmalısın)";
+      return { ok: false, error: desc };
+    } catch (e2) {
+      return { ok: false, error: proxyErr || (e2 && e2.message ? e2.message : String(e2)) };
+    }
+  }
+
+  var audioCtx = null;
+  function unlockAudio() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (e) {}
+  }
+  document.addEventListener("pointerdown", unlockAudio, { passive: true });
+  document.addEventListener("keydown", unlockAudio, { passive: true });
+
+  function playAlarmChime(kind) {
+    try {
+      unlockAudio();
+      if (!audioCtx) return;
+      var now = audioCtx.currentTime;
+      var freqs = kind === "long" ? [587.33, 880.0] : [880.0, 659.25];
+      for (var i = 0; i < freqs.length; i++) {
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freqs[i], now + i * 0.14);
+        gain.gain.setValueAtTime(0.0001, now + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.14 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.14 + 0.32);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.34);
+      }
+    } catch (e) {}
+  }
+
+  function showLiqToast(kind, title, sub) {
+    if (!liqToastEl) {
+      liqToastEl = document.createElement("div");
+      liqToastEl.id = "stx-liq-toast";
+      liqToastEl.className = "stx-liq-toast hidden";
+      liqToastEl.innerHTML =
+        "<div class='stx-liq-toast-body'>" +
+        "<div class='stx-liq-toast-title' data-t-title></div>" +
+        "<div class='stx-liq-toast-sub' data-t-sub></div>" +
+        "</div>" +
+        "<button type='button' class='stx-pop-close' data-t-close title='Kapat'>✕</button>";
+      document.body.appendChild(liqToastEl);
+      liqToastEl.querySelector("[data-t-close]").addEventListener("click", function () {
+        liqToastEl.classList.add("hidden");
+      });
+    }
+    var _hdrT = document.querySelector("header.toolbar");
+    var _topT = (_hdrT && !document.body.classList.contains("stx-topbar-collapsed")) ? (Math.round(_hdrT.getBoundingClientRect().bottom) + 10) : 22;
+    liqToastEl.style.top = _topT + "px";
+    liqToastEl.classList.remove("hidden", "short", "long");
+    if (kind === "short" || kind === "long") liqToastEl.classList.add(kind);
+    liqToastEl.querySelector("[data-t-title]").textContent = title;
+    liqToastEl.querySelector("[data-t-sub]").textContent = sub;
+    if (liqToastTimer) clearTimeout(liqToastTimer);
+    liqToastTimer = setTimeout(function () {
+      if (liqToastEl) liqToastEl.classList.add("hidden");
+    }, 14000);
+  }
+
+  function setLiqAlarmStatus(msg, tone) {
+    liqAlarmLastMsg = msg;
+    liqAlarmLastTone = tone || "";
+    if (!liqPop) return;
+    var el = liqPop.querySelector("[data-liq-alarm-status]");
+    if (el) {
+      el.textContent = msg;
+      el.className = "stx-liq-alarm-status" + (tone ? (" " + tone) : "");
+    }
+  }
+
+  async function triggerLiqAlert(dir, zone, curPrice, isTest) {
+    var sym = getSymbol();
+    var tf = getActiveTf();
+    var isShort = dir === "short";
+    var tag = isShort ? "SHORT LIQ" : "LONG LIQ";
+    var zPrice = zone && zone.price ? zone.price : curPrice;
+    var zUsd = zone && zone.usd ? zone.usd : 0;
+    var prefix = isTest ? "🧪 TEST · " : "🔔 ";
+    var title = prefix + tag + " TEMASI · " + sym + " @ " + fmtPrice(curPrice);
+    var sub = "Küme: " + fmtPrice(zPrice) + (zUsd > 0 ? (" (~" + fmtUsd(zUsd) + ")") : "") + " · " + nowTsiClock();
+
+    if (liqCfg.alarmInApp || isTest) {
+      playAlarmChime(dir);
+      showLiqToast(dir, title, sub);
+    }
+
+    if (liqCfg.alarmTg || isTest) {
+      var tgText =
+        (isTest ? "🧪 StrixCharts TEST · " : "🔔 StrixCharts · ") + tag + " TEMASI\n" +
+        "Parite: " + sym + " (" + tf + ")\n" +
+        "Anlık Fiyat: " + fmtPrice(curPrice) + "\n" +
+        "Bölge: " + tag + " " + fmtPrice(zPrice) + (zUsd > 0 ? (" (~" + fmtUsd(zUsd) + ")") : "") + "\n" +
+        "Saat: " + nowTsiClock();
+      var res = await sendTgAlert(tgText);
+      if (res.ok) {
+        setLiqAlarmStatus("✓ " + (isTest ? "Test" : tag) + " alarmı + Telegram gönderildi (" + nowTsiClock().slice(0, 5) + ")", "ok");
+        if (liqToastEl && !liqToastEl.classList.contains("hidden")) {
+          liqToastEl.querySelector("[data-t-sub]").textContent = sub + " · Telegram ✓";
+        }
+      } else if (res.missing) {
+        setLiqAlarmStatus("Ekran/ses alarmı çalıştı. Telegram için üstteki 'TG Mesaj' ayarından Bot Token ve Chat ID girin.", "warn");
+      } else {
+        setLiqAlarmStatus("Ekran alarmı çalıştı, Telegram hatası: " + res.error, "err");
+      }
+    } else {
+      setLiqAlarmStatus("✓ Ekran/ses alarmı tetiklendi (" + nowTsiClock().slice(0, 5) + ")", "ok");
+    }
+  }
+
+  function checkLiqTouchAlarm(curPrice, lastHigh, lastLow, shortZone, longZone) {
+    if (!liqCfg.on || (!liqCfg.alarmInApp && !liqCfg.alarmTg)) return;
+    if (!isLiveMode()) return;
+    var tol = Math.max(0.02, Math.min(2.0, Number(liqCfg.alarmTolPct) || 0.15)) / 100;
+    var cdMs = Math.max(1, Number(liqCfg.alarmCooldownMin) || 5) * 60000;
+    var now = Date.now();
+    var sym = getSymbol();
+
+    if (shortZone && shortZone.price > 0) {
+      var distS = Math.abs(shortZone.price - curPrice) / curPrice;
+      var hitS = distS <= tol || (isFinite(lastHigh) && lastHigh >= shortZone.price * (1 - tol));
+      var keyS = sym + ":short";
+      if (hitS && (!liqAlarmCooldowns[keyS] || now - liqAlarmCooldowns[keyS] >= cdMs)) {
+        liqAlarmCooldowns[keyS] = now;
+        triggerLiqAlert("short", shortZone, curPrice, false);
+      }
+    }
+    if (longZone && longZone.price > 0) {
+      var distL = Math.abs(curPrice - longZone.price) / curPrice;
+      var hitL = distL <= tol || (isFinite(lastLow) && lastLow <= longZone.price * (1 + tol));
+      var keyL = sym + ":long";
+      if (hitL && (!liqAlarmCooldowns[keyL] || now - liqAlarmCooldowns[keyL] >= cdMs)) {
+        liqAlarmCooldowns[keyL] = now;
+        triggerLiqAlert("long", longZone, curPrice, false);
+      }
+    }
+  }
 
   function connectedExCount() {
     var n = 0;
@@ -512,6 +745,7 @@
       liveEventsCount = 0;
       liveTotalUsd = 0;
       oiData = null;
+      liqLastZones = { symbol: sym, curPrice: 0, updatedAt: 0, shortZone: null, longZone: null };
       if (liqCfg.on && liqCfg.showLive) connectMultiExchangeWs(sym);
     }
     oiLastFetch = now;
@@ -519,7 +753,7 @@
       var r = await marketFetch("/api/market/oi?symbol=" + encodeURIComponent(sym) + "&period=15m");
       if (!r.ok) return;
       var d = await r.json();
-      if (d && d.symbol === sym) { oiData = d; updateLiqPopMeta(); }
+      if (d && d.symbol === sym) { oiData = d; updateLiqPopMeta(); if (apOpen) renderApCard(); }
     } catch (e) {}
   }
 
@@ -532,6 +766,17 @@
       var oiTxt = oiData && oiData.openInterestValue ? ("Açık Pozisyon (OI): " + fmtUsd(oiData.openInterestValue)) : "OI yükleniyor…";
       m.textContent = oiTxt + " · Yakalanan canlı liq: " + liveEventsCount + " (" + fmtUsd(liveTotalUsd) + ")";
     }
+    var st = liqPop.querySelector("[data-liq-alarm-status]");
+    if (st && !liqAlarmLastMsg) {
+      var tg = readTgConfig();
+      if (tg.token && tg.chatId) {
+        st.textContent = "Telegram bağlı (TG Mesaj ayarları otomatik kullanılır).";
+        st.className = "stx-liq-alarm-status ok";
+      } else {
+        st.textContent = "Ekran/ses alarmı hazır. Telegram için 'TG Mesaj' ayarından Token/Chat ID girin.";
+        st.className = "stx-liq-alarm-status warn";
+      }
+    }
   }
 
   function renderLiqPop() {
@@ -539,15 +784,29 @@
     liqPop.innerHTML =
       "<div class='stx-pop-head'><span>Likidasyon Heatmap</span>" +
       "<button type='button' class='stx-pop-close' data-liq-close>✕</button></div>" +
-      "<div class='stx-row'><span class='stx-muted'>Tahmini OI Kümeleri + Canlı Borsa Likidasyonları</span>" +
+      "<div class='stx-row'><span class='stx-muted'>Tahmini OI Kümeleri + Canlı Borsa Akışı</span>" +
       "<span class='stx-liq-badge' data-liq-badge><span class='stx-liq-dot'></span>Canlı: " + connectedExCount() + " borsa</span></div>" +
       "<label class='stx-row' style='cursor:pointer'><span>Tahmini OI Kaldıraç Havuzları (10x/25x/50x/100x)</span>" +
       "<input type='checkbox' data-liq-est " + (liqCfg.showEst ? "checked" : "") + "></label>" +
-      "<label class='stx-row' style='cursor:pointer'><span>Canlı Çoklu Borsa Akışı (Binance, Bybit, OKX, Gate, Deribit)</span>" +
+      "<label class='stx-row' style='cursor:pointer'><span>Canlı Çoklu Borsa Akışı (5 Borsa)</span>" +
       "<input type='checkbox' data-liq-live " + (liqCfg.showLive ? "checked" : "") + "></label>" +
       "<div class='stx-liq-scale'></div>" +
       "<div class='stx-row stx-muted'><span>Düşük yoğunluk</span><span>Orta</span><span>Sıcak Liq Havuzu</span></div>" +
+      "<div class='stx-liq-alarm-box'>" +
+      "<div class='stx-liq-alarm-title'><span>🔔 Short Liq / Long Liq Temas Alarmı</span><span class='stx-muted'>Live mod</span></div>" +
+      "<label class='stx-row' style='cursor:pointer'><span>Temas Alarmı (Ses + Ekran)</span>" +
+      "<input type='checkbox' data-liq-al-inapp " + (liqCfg.alarmInApp ? "checked" : "") + "></label>" +
+      "<label class='stx-row' style='cursor:pointer'><span>Telegram Mesajı (TG Mesaj)</span>" +
+      "<input type='checkbox' data-liq-al-tg " + (liqCfg.alarmTg ? "checked" : "") + "></label>" +
+      "<div class='stx-liq-inputs'>" +
+      "<label><span>Tolerans %</span><input type='number' step='0.05' min='0.02' max='2' data-liq-tol value='" + liqCfg.alarmTolPct + "'></label>" +
+      "<label><span>Bekleme dk</span><input type='number' step='1' min='1' max='60' data-liq-cd value='" + liqCfg.alarmCooldownMin + "'></label>" +
+      "</div>" +
+      "<button type='button' class='stx-liq-test-btn' data-liq-test>🔔 Test Alarmı Gönder</button>" +
+      "<div class='stx-liq-alarm-status" + (liqAlarmLastTone ? (" " + liqAlarmLastTone) : "") + "' data-liq-alarm-status>" + (liqAlarmLastMsg || "") + "</div>" +
+      "</div>" +
       "<div class='stx-muted' data-liq-meta>Hazır</div>";
+
     liqPop.querySelector("[data-liq-close]").onclick = function () { liqPop.classList.add("hidden"); };
     liqPop.querySelector("[data-liq-est]").onchange = function (e) { liqCfg.showEst = !!e.target.checked; saveLiq(); };
     liqPop.querySelector("[data-liq-live]").onchange = function (e) {
@@ -556,23 +815,149 @@
       else closeAllLiqWs();
       updateLiqPopMeta();
     };
+    liqPop.querySelector("[data-liq-al-inapp]").onchange = function (e) { liqCfg.alarmInApp = !!e.target.checked; saveLiq(); };
+    liqPop.querySelector("[data-liq-al-tg]").onchange = function (e) { liqCfg.alarmTg = !!e.target.checked; saveLiq(); };
+    liqPop.querySelector("[data-liq-tol]").onchange = function (e) {
+      var v = Math.max(0.02, Math.min(2.0, Number(e.target.value) || 0.15));
+      liqCfg.alarmTolPct = v; e.target.value = String(v); saveLiq();
+    };
+    liqPop.querySelector("[data-liq-cd]").onchange = function (e) {
+      var v = Math.max(1, Math.min(60, Math.round(Number(e.target.value) || 5)));
+      liqCfg.alarmCooldownMin = v; e.target.value = String(v); saveLiq();
+    };
+    liqPop.querySelector("[data-liq-test]").onclick = function () {
+      var snap = computeLiqSnapshot();
+      var curP = (snap && snap.curPrice) || (liqLastZones.curPrice) || 0;
+      var z = (snap && snap.shortZone) || liqLastZones.shortZone || { price: curP * 1.005, usd: 0 };
+      triggerLiqAlert("short", z, curP, true);
+    };
     updateLiqPopMeta();
   }
 
   function heatColor(t, alpha) {
-    // aggr.trade style: deep navy -> cyan -> yellow -> orange -> hot pink
+    // Deep navy -> cyan -> amber -> orange -> hot magenta
     var r, g, b;
-    if (t < 0.33) {
-      var u = t / 0.33;
-      r = Math.round(14 + u * 10); g = Math.round(40 + u * 130); b = Math.round(95 + u * 145);
-    } else if (t < 0.66) {
-      var u = (t - 0.33) / 0.33;
-      r = Math.round(24 + u * 226); g = Math.round(170 + u * 45); b = Math.round(240 - u * 210);
+    if (t < 0.30) {
+      var u = t / 0.30;
+      r = Math.round(12 + u * 14); g = Math.round(36 + u * 138); b = Math.round(92 + u * 150);
+    } else if (t < 0.65) {
+      var u = (t - 0.30) / 0.35;
+      r = Math.round(26 + u * 226); g = Math.round(174 + u * 36); b = Math.round(242 - u * 212);
     } else {
-      var u = (t - 0.66) / 0.34;
-      r = Math.round(250 - u * 12); g = Math.round(215 - u * 145); b = Math.round(30 + u * 115);
+      var u = (t - 0.65) / 0.35;
+      r = Math.round(252 - u * 12); g = Math.round(210 - u * 148); b = Math.round(30 + u * 138);
     }
     return "rgba(" + r + "," + g + "," + b + "," + alpha.toFixed(3) + ")";
+  }
+
+  function computeLiqPools(c, n, pTop, pBot, rows) {
+    var curPrice = c.c[n - 1];
+    if (!isFinite(curPrice) || curPrice <= 0 || !(pTop > pBot)) return null;
+    var oiVal = (oiData && oiData.openInterestValue > 0) ? oiData.openInterestValue : (curPrice * 50000);
+    var span = pTop - pBot;
+    var bins = new Float64Array(rows);
+    var binPrice = new Float64Array(rows);
+    for (var r = 0; r < rows; r++) binPrice[r] = pTop - (r + 0.5) * (span / rows);
+
+    var levs = [
+      { off: 0.009, w: 0.34 },
+      { off: 0.019, w: 0.30 },
+      { off: 0.038, w: 0.22 },
+      { off: 0.095, w: 0.14 }
+    ];
+    var look = Math.min(n, 160);
+    var volSum = 0;
+    for (var i = n - look; i < n; i++) volSum += (c.v[i] || 0);
+    var volAvg = Math.max(volSum / look, 1e-9);
+
+    for (var i = n - look; i < n; i++) {
+      var wt = ((c.v[i] || 0) / volAvg) * (0.4 + 0.6 * ((i - (n - look)) / look));
+      var isHi = (i > 1 && i < n - 1 && c.h[i] >= c.h[i - 1] && c.h[i] >= c.h[i + 1]);
+      var isLo = (i > 1 && i < n - 1 && c.l[i] <= c.l[i - 1] && c.l[i] <= c.l[i + 1]);
+      if (isHi || isLo) wt *= 1.9;
+      var refP = (c.o[i] + c.c[i]) * 0.5;
+      for (var lv = 0; lv < levs.length; lv++) {
+        var longLiq = refP * (1 - levs[lv].off);
+        var shortLiq = refP * (1 + levs[lv].off);
+        if (longLiq < curPrice && longLiq >= pBot && longLiq <= pTop) {
+          var bIdx = Math.min(rows - 1, Math.max(0, Math.floor((pTop - longLiq) / span * rows)));
+          bins[bIdx] += wt * levs[lv].w;
+        }
+        if (shortLiq > curPrice && shortLiq >= pBot && shortLiq <= pTop) {
+          var bIdx2 = Math.min(rows - 1, Math.max(0, Math.floor((pTop - shortLiq) / span * rows)));
+          bins[bIdx2] += wt * levs[lv].w;
+        }
+      }
+    }
+
+    // Blend live captured liquidations into nearby bins for sharper magnet accuracy
+    var lKeys = Object.keys(liveBuckets);
+    for (var li = 0; li < lKeys.length; li++) {
+      var lb = liveBuckets[lKeys[li]];
+      if (lb.price >= pBot && lb.price <= pTop) {
+        var bI = Math.min(rows - 1, Math.max(0, Math.floor((pTop - lb.price) / span * rows)));
+        var boost = Math.min(4.0, (lb.longUsd + lb.shortUsd) / 150000);
+        bins[bI] += boost;
+      }
+    }
+
+    var maxB = 0;
+    var smooth = new Float64Array(rows);
+    for (var r = 0; r < rows; r++) {
+      var v = bins[r] * 0.6 + (r > 0 ? bins[r - 1] * 0.2 : 0) + (r < rows - 1 ? bins[r + 1] * 0.2 : 0);
+      smooth[r] = v;
+      if (v > maxB) maxB = v;
+    }
+
+    var hotShort = -1, hotShortV = 0, hotLong = -1, hotLongV = 0;
+    for (var r = 0; r < rows; r++) {
+      if (binPrice[r] > curPrice && smooth[r] > hotShortV) { hotShortV = smooth[r]; hotShort = r; }
+      if (binPrice[r] < curPrice && smooth[r] > hotLongV) { hotLongV = smooth[r]; hotLong = r; }
+    }
+    var step = span / rows;
+    var shortZone = hotShort >= 0 && maxB > 0 ? {
+      idx: hotShort,
+      price: binPrice[hotShort],
+      low: binPrice[hotShort] - step * 0.5,
+      high: binPrice[hotShort] + step * 0.5,
+      usd: oiVal * 0.018 * (smooth[hotShort] / maxB),
+      distPct: ((binPrice[hotShort] - curPrice) / curPrice) * 100,
+      norm: smooth[hotShort] / maxB
+    } : null;
+    var longZone = hotLong >= 0 && maxB > 0 ? {
+      idx: hotLong,
+      price: binPrice[hotLong],
+      low: binPrice[hotLong] - step * 0.5,
+      high: binPrice[hotLong] + step * 0.5,
+      usd: oiVal * 0.018 * (smooth[hotLong] / maxB),
+      distPct: ((binPrice[hotLong] - curPrice) / curPrice) * 100,
+      norm: smooth[hotLong] / maxB
+    } : null;
+
+    return { rows: rows, binPrice: binPrice, smooth: smooth, maxB: maxB, curPrice: curPrice, oiVal: oiVal, shortZone: shortZone, longZone: longZone };
+  }
+
+  function computeLiqSnapshot() {
+    var c = getCandles();
+    if (!c) return liqLastZones;
+    var rn = replayNow();
+    var n = c.t.length;
+    if (rn !== null) { while (n > 0 && c.t[n - 1] > rn) n--; }
+    if (n < 10) return liqLastZones;
+    var curPrice = c.c[n - 1];
+    // If Liq Heatmap just computed zones from visible viewport, reuse them when fresh
+    if (liqLastZones.symbol === getSymbol() && Date.now() - liqLastZones.updatedAt < 2500 && (liqLastZones.shortZone || liqLastZones.longZone)) {
+      return liqLastZones;
+    }
+    var pools = computeLiqPools(c, n, curPrice * 1.032, curPrice * 0.968, 48);
+    if (!pools) return liqLastZones;
+    return {
+      symbol: getSymbol(),
+      curPrice: curPrice,
+      updatedAt: Date.now(),
+      shortZone: pools.shortZone,
+      longZone: pools.longZone
+    };
   }
 
   function drawLiqHeatmap() {
@@ -590,96 +975,75 @@
     if (n < 10) return;
 
     var curPrice = c.c[n - 1];
-    var oiVal = (oiData && oiData.openInterestValue > 0) ? oiData.openInterestValue : (curPrice * 50000);
+    var yTop = 14, yBot = h - 26;
+    var pTop = series.coordinateToPrice(yTop);
+    var pBot = series.coordinateToPrice(yBot);
 
-    // Layer A: Estimated OI + Leverage Liquidation Pools (projected from real recent candles & swings)
-    if (liqCfg.showEst) {
-      var rows = 44;
-      var bins = new Float64Array(rows);
-      var binPrice = new Float64Array(rows);
-      var yTop = 14, yBot = h - 26;
-      var pTop = series.coordinateToPrice(yTop);
-      var pBot = series.coordinateToPrice(yBot);
-      if (pTop != null && pBot != null && pTop > pBot) {
-        var span = pTop - pBot;
-        for (var r = 0; r < rows; r++) binPrice[r] = pTop - (r + 0.5) * (span / rows);
+    if (liqCfg.showEst && pTop != null && pBot != null && pTop > pBot) {
+      var pools = computeLiqPools(c, n, pTop, pBot, 48);
+      if (pools && pools.maxB > 0) {
+        liqLastZones = {
+          symbol: getSymbol(),
+          curPrice: curPrice,
+          updatedAt: Date.now(),
+          shortZone: pools.shortZone,
+          longZone: pools.longZone
+        };
 
-        // Leverage liquidation offsets (maintenance margin ~0.4%): 100x (~0.9%), 50x (~1.9%), 25x (~3.8%), 10x (~9.5%)
-        var levs = [
-          { off: 0.009, w: 0.34 },
-          { off: 0.019, w: 0.30 },
-          { off: 0.038, w: 0.22 },
-          { off: 0.095, w: 0.14 }
-        ];
-        var look = Math.min(n, 160);
-        var volSum = 0;
-        for (var i = n - look; i < n; i++) volSum += (c.v[i] || 0);
-        var volAvg = Math.max(volSum / look, 1e-9);
+        var rowH = (yBot - yTop) / pools.rows;
+        var stripW = Math.min(196, Math.max(105, w * 0.165));
+        for (var r = 0; r < pools.rows; r++) {
+          var norm = pools.smooth[r] / pools.maxB;
+          if (norm < 0.08) continue;
+          var y = yTop + r * rowH;
+          var bw = stripW * (0.18 + 0.82 * norm);
+          // Subtle right-side depth glow + crisp multi-tier intensity bar
+          ctx.fillStyle = heatColor(norm, 0.05 + norm * 0.17);
+          ctx.fillRect(rightEdge - stripW * 1.95, y, stripW * 1.95, Math.max(1.6, rowH - 0.5));
+          ctx.fillStyle = heatColor(norm, 0.28 + norm * 0.50);
+          ctx.fillRect(rightEdge - bw, y, bw, Math.max(1.6, rowH - 0.7));
+        }
 
-        for (var i = n - look; i < n; i++) {
-          var wt = ((c.v[i] || 0) / volAvg) * (0.4 + 0.6 * ((i - (n - look)) / look));
-          // Boost local swing pivots
-          var isHi = (i > 1 && i < n - 1 && c.h[i] >= c.h[i - 1] && c.h[i] >= c.h[i + 1]);
-          var isLo = (i > 1 && i < n - 1 && c.l[i] <= c.l[i - 1] && c.l[i] <= c.l[i + 1]);
-          if (isHi || isLo) wt *= 1.85;
-          var refP = (c.o[i] + c.c[i]) * 0.5;
-          for (var lv = 0; lv < levs.length; lv++) {
-            var longLiq = refP * (1 - levs[lv].off);
-            var shortLiq = refP * (1 + levs[lv].off);
-            if (longLiq < curPrice && longLiq >= pBot && longLiq <= pTop) {
-              var bIdx = Math.min(rows - 1, Math.max(0, Math.floor((pTop - longLiq) / span * rows)));
-              bins[bIdx] += wt * levs[lv].w;
-            }
-            if (shortLiq > curPrice && shortLiq >= pBot && shortLiq <= pTop) {
-              var bIdx2 = Math.min(rows - 1, Math.max(0, Math.floor((pTop - shortLiq) / span * rows)));
-              bins[bIdx2] += wt * levs[lv].w;
-            }
-          }
+        // Highlight primary Short Liq & Long Liq magnet rows + upgraded labels with distance %
+        var tolPct = Math.max(0.02, Math.min(2.0, Number(liqCfg.alarmTolPct) || 0.15));
+        ctx.font = "700 10.5px Inter, system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+
+        function drawMagnetZone(zone, tag, accentCol, glowCol) {
+          if (!zone) return;
+          var y = yTop + (zone.idx + 0.5) * rowH;
+          var nearTouch = Math.abs(zone.distPct) <= tolPct;
+
+          // Subtle glowing highlight on the primary magnet row at right edge
+          ctx.save();
+          ctx.fillStyle = glowCol;
+          ctx.fillRect(rightEdge - stripW * 1.15, y - Math.max(3, rowH * 0.65), stripW * 1.15, Math.max(6, rowH * 1.3));
+          ctx.strokeStyle = accentCol;
+          ctx.lineWidth = nearTouch ? 1.8 : 1.1;
+          ctx.beginPath();
+          ctx.moveTo(rightEdge - stripW * 1.15, Math.round(y) + 0.5);
+          ctx.lineTo(rightEdge, Math.round(y) + 0.5);
+          ctx.stroke();
+          ctx.restore();
+
+          var sign = zone.distPct >= 0 ? "+" : "";
+          var txt = tag + " " + fmtPrice(zone.price) + " (~" + fmtUsd(zone.usd) + " · " + sign + zone.distPct.toFixed(2) + "%)" + (nearTouch ? " · TEMAS!" : "");
+          var tw = ctx.measureText(txt).width;
+          var bx = rightEdge - tw - 16;
+          var by = Math.max(28, Math.min(h - 34, y));
+          ctx.fillStyle = nearTouch ? "rgba(38, 16, 48, 0.96)" : "rgba(11, 16, 26, 0.90)";
+          ctx.fillRect(bx, by - 9, tw + 12, 18);
+          ctx.strokeStyle = nearTouch ? "#fde047" : accentCol;
+          ctx.lineWidth = nearTouch ? 1.6 : 1;
+          ctx.strokeRect(bx + 0.5, by - 8.5, tw + 11, 17);
+          ctx.fillStyle = nearTouch ? "#fef08a" : "#fde047";
+          ctx.fillText(txt, bx + 6, by);
         }
-        // Smooth bins slightly for heatmap glow
-        var maxB = 0;
-        var smooth = new Float64Array(rows);
-        for (var r = 0; r < rows; r++) {
-          var v = bins[r] * 0.6 + (r > 0 ? bins[r - 1] * 0.2 : 0) + (r < rows - 1 ? bins[r + 1] * 0.2 : 0);
-          smooth[r] = v;
-          if (v > maxB) maxB = v;
-        }
-        if (maxB > 0) {
-          var rowH = (yBot - yTop) / rows;
-          var stripW = Math.min(185, Math.max(95, w * 0.16));
-          for (var r = 0; r < rows; r++) {
-            var norm = smooth[r] / maxB;
-            if (norm < 0.08) continue;
-            var y = yTop + r * rowH;
-            var bw = stripW * (0.18 + 0.82 * norm);
-            // Subtle background band across right half + vivid right-edge heatmap bar
-            ctx.fillStyle = heatColor(norm, 0.05 + norm * 0.16);
-            ctx.fillRect(rightEdge - stripW * 1.9, y, stripW * 1.9, Math.max(1.5, rowH - 0.6));
-            ctx.fillStyle = heatColor(norm, 0.25 + norm * 0.45);
-            ctx.fillRect(rightEdge - bw, y, bw, Math.max(1.5, rowH - 0.8));
-          }
-          // Label the single hottest long & hottest short pool
-          var hotShort = -1, hotShortV = 0, hotLong = -1, hotLongV = 0;
-          for (var r = 0; r < rows; r++) {
-            if (binPrice[r] > curPrice && smooth[r] > hotShortV) { hotShortV = smooth[r]; hotShort = r; }
-            if (binPrice[r] < curPrice && smooth[r] > hotLongV) { hotLongV = smooth[r]; hotLong = r; }
-          }
-          ctx.font = "700 10px Inter, system-ui, sans-serif";
-          ctx.textBaseline = "middle";
-          function drawHotLabel(idx, tag) {
-            if (idx < 0) return;
-            var y = yTop + (idx + 0.5) * rowH;
-            var estUsd = oiVal * 0.018 * (smooth[idx] / maxB);
-            var txt = tag + " " + fmtPrice(binPrice[idx]) + " (~" + fmtUsd(estUsd) + ")";
-            var tw = ctx.measureText(txt).width;
-            ctx.fillStyle = "rgba(12, 17, 26, 0.84)";
-            ctx.fillRect(rightEdge - tw - 14, y - 8, tw + 10, 16);
-            ctx.fillStyle = "#fde047";
-            ctx.fillText(txt, rightEdge - tw - 9, y);
-          }
-          drawHotLabel(hotShort, "Short Liq");
-          drawHotLabel(hotLong, "Long Liq");
-        }
+
+        drawMagnetZone(pools.shortZone, "Short Liq", "rgba(244, 114, 182, 0.85)", "rgba(236, 72, 153, 0.22)");
+        drawMagnetZone(pools.longZone, "Long Liq", "rgba(52, 211, 153, 0.85)", "rgba(16, 185, 129, 0.22)");
+
+        checkLiqTouchAlarm(curPrice, c.h[n - 1], c.l[n - 1], pools.shortZone, pools.longZone);
       }
     }
 
@@ -700,26 +1064,27 @@
           var tot = b.longUsd + b.shortUsd;
           var frac = Math.min(1, tot / maxLive);
           var bw = 18 + frac * 78;
-          ctx.fillStyle = b.longUsd >= b.shortUsd ? "rgba(244, 63, 94, 0.78)" : "rgba(52, 211, 153, 0.78)";
+          ctx.fillStyle = b.longUsd >= b.shortUsd ? "rgba(244, 63, 94, 0.80)" : "rgba(52, 211, 153, 0.80)";
           ctx.fillRect(rightEdge - bw, y - 2.5, bw, 5);
         }
       }
     }
 
-    // Compact honest legend pill at top-right of chart
-    var leg = "Tahmini OI Kümeleri + Canlı: " + connectedExCount() + " borsa";
+    // Compact legend pill at top-right of chart
+    var alarmTag = (liqCfg.alarmInApp || liqCfg.alarmTg) ? " · 🔔 Alarm" : "";
+    var leg = "OI Kümeleri + Canlı: " + connectedExCount() + " borsa" + alarmTag;
     ctx.font = "600 10px Inter, system-ui, sans-serif";
     ctx.textBaseline = "middle";
     var lw = ctx.measureText(leg).width;
-    ctx.fillStyle = "rgba(15, 20, 31, 0.85)";
+    ctx.fillStyle = "rgba(15, 20, 31, 0.86)";
     ctx.fillRect(rightEdge - lw - 16, 8, lw + 12, 18);
-    ctx.strokeStyle = "rgba(192, 132, 252, 0.45)";
+    ctx.strokeStyle = "rgba(192, 132, 252, 0.48)";
     ctx.strokeRect(rightEdge - lw - 15.5, 8.5, lw + 11, 17);
     ctx.fillStyle = "#e9d5ff";
     ctx.fillText(leg, rightEdge - lw - 10, 17);
   }
 
-  // ================================================================== 4. BINANCE SMART SIGNAL
+// ================================================================== 4. BINANCE SMART SIGNAL
   var SS_LS = "strix.smartsignal.v1";
   var ssCfg = { on: false, collapsed: false, showLines: true };
   try {
@@ -907,11 +1272,278 @@
     window.addEventListener("mousemove", function (ev) {
       if (!dragging) return;
       el.style.left = Math.max(6, Math.min(window.innerWidth - 120, lx + (ev.clientX - sx))) + "px";
-      el.style.top = Math.max(44, Math.min(window.innerHeight - 50, ly + (ev.clientY - sy))) + "px";
+      el.dataset.dragged = "1";
+      el.style.top = Math.max(24, Math.min(window.innerHeight - 50, ly + (ev.clientY - sy))) + "px";
     });
     window.addEventListener("mouseup", function () { dragging = false; });
   }
 
+
+
+  // ================================================================== 6. ASİSTAN+ (DIRECTIONAL PROBABILITY ENGINE)
+  var apBtn = null, apCard = null, apOpen = false, apRefreshTimer = null;
+
+  function activeKillZoneLabel() {
+    var nowMin = (Math.floor((Date.now() + 3 * 3600 * 1000) / 60000)) % 1440;
+    if (kzCfg && Array.isArray(kzCfg.zones)) {
+      for (var i = 0; i < kzCfg.zones.length; i++) {
+        var z = kzCfg.zones[i];
+        if (!z.on) continue;
+        var s = hmToMin(z.start), e = hmToMin(z.end);
+        var inside = s <= e ? (nowMin >= s && nowMin < e) : (nowMin >= s || nowMin < e);
+        if (inside) return { active: true, label: z.name + " KZ Aktif" };
+      }
+    }
+    return { active: false, label: "KZ Dışı (TSİ)" };
+  }
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  function computeAsistanAnalysis() {
+    var sym = getSymbol();
+    var tf = getActiveTf();
+    var c = getCandles();
+    var rn = replayNow();
+    var n = c ? c.t.length : 0;
+    if (c && rn !== null) { while (n > 0 && c.t[n - 1] > rn) n--; }
+    var curPrice = (c && n > 0) ? c.c[n - 1] : (frData && frData.markPrice ? Number(frData.markPrice) : 0);
+
+    var factors = [];
+    var reasons = [];
+    var weightedSum = 0;
+    var totalWeight = 0;
+
+    function addFactor(name, valText, score, weight, loaded, reason) {
+      var dir = !loaded ? "neutral" : (score >= 14 ? "bull" : (score <= -14 ? "bear" : "neutral"));
+      var pill = !loaded ? "Yükleniyor" : (score >= 14 ? "Yukarı" : (score <= -14 ? "Aşağı" : "Nötr"));
+      factors.push({ name: name, valText: valText, score: score, dir: dir, pill: pill, loaded: loaded });
+      if (loaded) {
+        weightedSum += clamp(score, -100, 100) * weight;
+        totalWeight += weight;
+        if (reason) reasons.push(reason);
+      }
+    }
+
+    // 1. Funding Rate (22%)
+    if (frData && isFinite(Number(frData.lastFundingRate))) {
+      var frPct = Number(frData.lastFundingRate) * 100;
+      var frScore = 0;
+      var frWhy = "";
+      if (frPct <= -0.004) {
+        frScore = clamp((-frPct / 0.035) * 100, 20, 100);
+        frWhy = "Funding negatif (" + frPct.toFixed(4) + "%): short tarafı kalabalık, yukarı squeeze yakıtı var.";
+      } else if (frPct >= 0.018) {
+        frScore = -clamp(((frPct - 0.01) / 0.045) * 100, 22, 100);
+        frWhy = "Funding yüksek pozitif (+" + frPct.toFixed(4) + "%): long tarafı aşırı dolu, aşağı temizlik riski.";
+      } else {
+        frScore = -frPct * 600;
+        frWhy = "Funding dengeli (" + (frPct >= 0 ? "+" : "") + frPct.toFixed(4) + "%): tek başına aşırı kalabalık yok.";
+      }
+      addFactor("Funding Rate (FR)", (frPct >= 0 ? "+" : "") + frPct.toFixed(4) + "%", frScore, 22, true, frWhy);
+    } else {
+      addFactor("Funding Rate (FR)", "Yükleniyor…", 0, 22, false, "");
+    }
+
+    // 2. Smart Signal (28%)
+    if (ssData && (ssData.overview || ssData.topPosition || ssData.takerRatio)) {
+      var ov = ssData.overview;
+      var ratio = ov ? Number(ov.longShortRatio || 0) : (ssData.topPosition ? Number(ssData.topPosition.longShortRatio || 1) : 1);
+      if (!isFinite(ratio) || ratio <= 0) ratio = 1;
+      var ssScore = clamp((ratio - 1) * 125, -80, 80);
+      var extraTxt = "L/S " + ratio.toFixed(2) + "x";
+      if (ov && ov.longTraders && ov.shortTraders) {
+        var lp = ov.longProfitTraders / Math.max(1, ov.longTraders);
+        var sp = ov.shortProfitTraders / Math.max(1, ov.shortTraders);
+        ssScore = clamp(ssScore + (lp - sp) * 45, -100, 100);
+      }
+      if (ssData.takerRatio && isFinite(Number(ssData.takerRatio.buySellRatio))) {
+        var tk = Number(ssData.takerRatio.buySellRatio);
+        ssScore = clamp(ssScore + (tk - 1) * 40, -100, 100);
+      }
+      var ssWhy = ssScore >= 14
+        ? ("Smart Signal long ağırlıklı (" + extraTxt + "): akıllı para yukarı pozisyonlanıyor.")
+        : (ssScore <= -14
+          ? ("Smart Signal short ağırlıklı (" + extraTxt + "): akıllı para aşağı pozisyonlanıyor.")
+          : ("Smart Signal dengede (" + extraTxt + "): belirgin balina üstünlüğü henüz yok."));
+      addFactor("Smart Signal", extraTxt, ssScore, 28, true, ssWhy);
+    } else {
+      addFactor("Smart Signal", "Yükleniyor…", 0, 28, false, "");
+    }
+
+    // 3. Liq Heatmap Magnet Asymmetry (22%)
+    var liqSnap = computeLiqSnapshot();
+    var sZone = liqSnap && liqSnap.shortZone ? liqSnap.shortZone : null;
+    var lZone = liqSnap && liqSnap.longZone ? liqSnap.longZone : null;
+    if (sZone || lZone) {
+      var pullUp = sZone ? (Math.max(1, sZone.usd) / Math.pow(Math.max(0.12, Math.abs(sZone.distPct)), 1.25)) : 0;
+      var pullDn = lZone ? (Math.max(1, lZone.usd) / Math.pow(Math.max(0.12, Math.abs(lZone.distPct)), 1.25)) : 0;
+      var liqScore = (pullUp + pullDn) > 0 ? ((pullUp - pullDn) / (pullUp + pullDn)) * 100 : 0;
+      var valTxt = (sZone ? ("S " + sZone.distPct.toFixed(2) + "%") : "—") + " / " + (lZone ? ("L " + lZone.distPct.toFixed(2) + "%") : "—");
+      var liqWhy = liqScore >= 14 && sZone
+        ? ("Üstteki Short Liq (" + fmtPrice(sZone.price) + ", +" + sZone.distPct.toFixed(2) + "%) daha yakın/büyük mıknatıs.")
+        : (liqScore <= -14 && lZone
+          ? ("Alttaki Long Liq (" + fmtPrice(lZone.price) + ", " + lZone.distPct.toFixed(2) + "%) daha yakın/büyük mıknatıs.")
+          : "Yukarı ve aşağı likidasyon mıknatısları birbirine yakın dengede.");
+      addFactor("Liq Heatmap Mıknatıs", valTxt, liqScore, 22, true, liqWhy);
+    } else {
+      addFactor("Liq Heatmap Mıknatıs", "Yükleniyor…", 0, 22, false, "");
+    }
+
+    // 4. grok+ Wall Absorption (16%)
+    var gp = window.__grokplus;
+    if (gp && Array.isArray(gp.signals) && gp.signals.length && curPrice > 0) {
+      var bullW = 0, bearW = 0, actBull = 0, actBear = 0;
+      var recentCutoff = (c && n > 35) ? c.t[n - 35] : 0;
+      for (var i = 0; i < gp.signals.length; i++) {
+        var sg = gp.signals[i];
+        if (sg.broken) continue;
+        var dist = Math.abs(sg.price - curPrice) / curPrice;
+        if (dist > 0.025 && sg.t1 < recentCutoff) continue;
+        var w = (sg.star ? 2.1 : 1.0) * (1 / Math.max(0.0025, dist + 0.003));
+        if (sg.dir === "bull") { bullW += w; actBull++; }
+        else if (sg.dir === "bear") { bearW += w; actBear++; }
+      }
+      var gpScore = (bullW + bearW) > 0 ? ((bullW - bearW) / (bullW + bearW)) * 100 : 0;
+      var gpTxt = actBull + " ▲ / " + actBear + " ▼";
+      var gpWhy = gpScore >= 14
+        ? ("grok+ altta " + actBull + " aktif alıcı duvarı gösteriyor (destek emilimi).")
+        : (gpScore <= -14
+          ? ("grok+ üstte " + actBear + " aktif satıcı duvarı gösteriyor (direnç emilimi).")
+          : "grok+ yakın çevrede dengeli duvar dağılımı gösteriyor.");
+      addFactor("grok+ Duvar Emilimi", gpTxt, gpScore, 16, true, gpWhy);
+    } else {
+      addFactor("grok+ Duvar Emilimi", gp ? "Aktif duvar yok" : "Yükleniyor…", 0, 16, !!gp, "");
+    }
+
+    // 5. Short-term Candle Momentum & Volume Delta (12%)
+    if (c && n >= 12) {
+      var win = Math.min(10, n - 1);
+      var upV = 0, dnV = 0;
+      for (var i = n - win; i < n; i++) {
+        var body = c.c[i] - c.o[i];
+        var rng = Math.max(1e-9, c.h[i] - c.l[i]);
+        var vol = Math.max(1e-9, c.v[i] || 1);
+        var rec = 0.5 + 0.5 * ((i - (n - win)) / win);
+        if (body >= 0) upV += (Math.abs(body) / rng) * vol * rec;
+        else dnV += (Math.abs(body) / rng) * vol * rec;
+      }
+      var momScore = (upV + dnV) > 0 ? ((upV - dnV) / (upV + dnV)) * 100 : 0;
+      var chgPct = ((c.c[n - 1] - c.c[n - win]) / Math.max(1e-9, c.c[n - win])) * 100;
+      var momTxt = (chgPct >= 0 ? "+" : "") + chgPct.toFixed(2) + "% (" + win + " mum)";
+      addFactor("Kısa Vade Momentum", momTxt, momScore, 12, true, "");
+    } else {
+      addFactor("Kısa Vade Momentum", "Yükleniyor…", 0, 12, false, "");
+    }
+
+    var rawScore = totalWeight > 0 ? (weightedSum / totalWeight) : 0;
+    var prob = Math.round(clamp(50 + Math.abs(rawScore) * 0.42, 50, 92));
+    var upPct = rawScore >= 0 ? prob : (100 - prob);
+    var dnPct = 100 - upPct;
+
+    var verdictClass = "neutral", verdictLabel = "◆ KARARSIZ / BEKLE";
+    if (rawScore >= 22) { verdictClass = "bull"; verdictLabel = "▲ KUVVETLİ YUKARI"; }
+    else if (rawScore <= -22) { verdictClass = "bear"; verdictLabel = "▼ KUVVETLİ AŞAĞI"; }
+    else if (rawScore >= 11) { verdictClass = "bull"; verdictLabel = "↗ HAFİF YUKARI"; }
+    else if (rawScore <= -11) { verdictClass = "bear"; verdictLabel = "↘ HAFİF AŞAĞI"; }
+
+    return {
+      symbol: sym,
+      tf: tf,
+      curPrice: curPrice,
+      rawScore: rawScore,
+      prob: prob,
+      upPct: upPct,
+      dnPct: dnPct,
+      verdictClass: verdictClass,
+      verdictLabel: verdictLabel,
+      kz: activeKillZoneLabel(),
+      factors: factors,
+      reasons: reasons.slice(0, 4),
+      shortZone: sZone,
+      longZone: lZone,
+      updatedAt: nowTsiClock()
+    };
+  }
+
+  function renderApCard() {
+    if (!apCard || !apOpen) return;
+    var a = computeAsistanAnalysis();
+    var symEl = apCard.querySelector("[data-ap-sym]");
+    if (symEl) symEl.textContent = a.symbol + " · " + a.tf;
+    var kzEl = apCard.querySelector("[data-ap-kz]");
+    if (kzEl) {
+      kzEl.textContent = a.kz.label;
+      kzEl.className = "stx-ap-kz" + (a.kz.active ? "" : " off");
+    }
+    var body = apCard.querySelector(".stx-ap-body");
+    if (!body) return;
+
+    var fHtml = "";
+    for (var i = 0; i < a.factors.length; i++) {
+      var f = a.factors[i];
+      fHtml +=
+        "<div class='stx-ap-frow'>" +
+        "<span class='stx-ap-fname'>" + f.name + "</span>" +
+        "<span class='stx-ap-fval'>" + f.valText + "</span>" +
+        "<span class='stx-ap-pill " + f.dir + "'>" + f.pill + "</span>" +
+        "</div>";
+    }
+
+    var whyHtml = "";
+    for (var j = 0; j < a.reasons.length; j++) {
+      whyHtml += "<li>" + a.reasons[j] + "</li>";
+    }
+    if (!whyHtml) whyHtml = "<li>Canlı veriler yükleniyor, birkaç saniye içinde güncellenecek…</li>";
+
+    var sTxt = a.shortZone
+      ? (fmtPrice(a.shortZone.price) + " (+" + a.shortZone.distPct.toFixed(2) + "%)")
+      : "Görünür aralıkta yok";
+    var lTxt = a.longZone
+      ? (fmtPrice(a.longZone.price) + " (" + a.longZone.distPct.toFixed(2) + "%)")
+      : "Görünür aralıkta yok";
+
+    body.innerHTML =
+      "<div class='stx-ap-verdict " + a.verdictClass + "'>" +
+      "<div class='stx-ap-vtop'>" +
+      "<span class='stx-ap-vlabel'>" + a.verdictLabel + "</span>" +
+      "<span class='stx-ap-vpct'>%" + a.prob + "</span>" +
+      "</div>" +
+      "<div class='stx-ap-bar'>" +
+      "<div class='stx-ap-bar-up' style='width:" + a.upPct + "%'></div>" +
+      "<div class='stx-ap-bar-dn' style='width:" + a.dnPct + "%'></div>" +
+      "</div>" +
+      "<div class='stx-ap-vmeta'><span>Yukarı %" + a.upPct + "</span><span>Fiyat: " + fmtPrice(a.curPrice) + "</span><span>Aşağı %" + a.dnPct + "</span></div>" +
+      "</div>" +
+      "<div class='stx-ap-factors'>" + fHtml + "</div>" +
+      "<div class='stx-ap-why'><div class='stx-ap-why-t'>Neden bu yön?</div><ul>" + whyHtml + "</ul></div>" +
+      "<div class='stx-ap-targets'>" +
+      "<div class='stx-ap-tbox'><span>En Yakın Short Liq (Üst Hedef)</span><b style='color:#f472b6'>" + sTxt + "</b></div>" +
+      "<div class='stx-ap-tbox'><span>En Yakın Long Liq (Alt Hedef)</span><b style='color:#34d399'>" + lTxt + "</b></div>" +
+      "</div>" +
+      "<div class='stx-ap-foot'><span>Güncelleme: " + a.updatedAt + "</span><span>Canlı veri özeti · YTD</span></div>";
+  }
+
+  function setApOpen(next) {
+    apOpen = !!next;
+    if (apBtn) apBtn.classList.toggle("active", apOpen);
+    if (apCard) {
+      if (apOpen && !apCard.dataset.dragged) {
+        var _hdrA = document.querySelector("header.toolbar");
+        var _topA = (_hdrA && !document.body.classList.contains("stx-topbar-collapsed")) ? (Math.round(_hdrA.getBoundingClientRect().bottom) + 14) : 28;
+        apCard.style.top = _topA + "px";
+      }
+      apCard.classList.toggle("hidden", !apOpen);
+    }
+    if (apRefreshTimer) { clearInterval(apRefreshTimer); apRefreshTimer = null; }
+    if (apOpen) {
+      fetchFunding(false);
+      fetchSmartSignal(false);
+      fetchOi(false);
+      renderApCard();
+      setTimeout(renderApCard, 1200);
+      apRefreshTimer = setInterval(renderApCard, 4000);
+    }
+  }
 
   // ================================================================== 5. COLLAPSIBLE TOPBAR ARROW
   var TB_LS = "strix_topbar_collapsed";
@@ -1172,6 +1804,44 @@
       chartEl.appendChild(ssCanvas);
     }
 
+    // 5. Asistan+ toolbar button (right next to Smart Signal) + floating modal card
+    if (!apBtn) {
+      apBtn = document.createElement("button");
+      apBtn.id = "asistan-toggle";
+      apBtn.className = "btn stx-ap-btn";
+      apBtn.textContent = "Asistan+";
+      apBtn.title = "Asistan+ · Funding, Smart Signal, Liq Heatmap ve grok+ verileriyle anlık yön ihtimali";
+      tbFeat.appendChild(apBtn);
+
+      apCard = document.createElement("div");
+      apCard.id = "stx-ap-card";
+      apCard.className = "stx-ap-card hidden";
+      apCard.innerHTML =
+        "<div class='stx-ap-head'>" +
+        "<div class='stx-ap-title'><span>✨ Asistan+</span><span class='stx-ss-sym' data-ap-sym>" + getSymbol() + "</span><span class='stx-ap-kz off' data-ap-kz>KZ</span></div>" +
+        "<div class='stx-ss-acts'>" +
+        "<button type='button' class='stx-pop-close' data-ap-refresh title='Yenile'>↻</button>" +
+        "<button type='button' class='stx-pop-close' data-ap-close title='Kapat'>✕</button>" +
+        "</div></div>" +
+        "<div class='stx-ap-body'></div>";
+      document.body.appendChild(apCard);
+      makeDraggable(apCard, apCard.querySelector(".stx-ap-head"));
+
+      apBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        setApOpen(!apOpen);
+      });
+      apCard.querySelector("[data-ap-refresh]").addEventListener("click", function () {
+        fetchFunding(true);
+        fetchSmartSignal(true);
+        fetchOi(true);
+        renderApCard();
+      });
+      apCard.querySelector("[data-ap-close]").addEventListener("click", function () {
+        setApOpen(false);
+      });
+    }
+
     // Outside click closes popovers
     document.addEventListener("click", function (ev) {
       if (frPop && !frPop.classList.contains("hidden") && !frPop.contains(ev.target) && ev.target !== frPill) frPop.classList.add("hidden");
@@ -1186,8 +1856,9 @@
     if (sym !== lastWatchedSym) {
       lastWatchedSym = sym;
       fetchFunding(true);
-      if (liqCfg.on) fetchOi(true);
-      if (ssCfg.on) fetchSmartSignal(true);
+      if (liqCfg.on || apOpen) fetchOi(true);
+      if (ssCfg.on || apOpen) fetchSmartSignal(true);
+      if (apOpen) renderApCard();
     }
   }
 
@@ -1215,16 +1886,23 @@
     }, 1000);
     setInterval(function () {
       fetchFunding(false);
-      if (liqCfg.on) fetchOi(false);
-      if (ssCfg.on) fetchSmartSignal(false);
+      if (liqCfg.on || apOpen) fetchOi(false);
+      if (ssCfg.on || apOpen) fetchSmartSignal(false);
     }, 15000);
 
     window.__strixProSuite = {
-      version: 1,
+      version: 2,
       killZone: function () { return kzCfg; },
       funding: function () { return frData; },
-      liqHeatmap: function () { return { on: liqCfg.on, exchanges: connectedExCount(), liveEvents: liveEventsCount, oi: oiData }; },
-      smartSignal: function () { return ssData; }
+      liqHeatmap: function () { return { on: liqCfg.on, exchanges: connectedExCount(), liveEvents: liveEventsCount, oi: oiData, zones: liqLastZones, alarm: { inApp: liqCfg.alarmInApp, tg: liqCfg.alarmTg, tolPct: liqCfg.alarmTolPct, cooldownMin: liqCfg.alarmCooldownMin } }; },
+      smartSignal: function () { return ssData; },
+      asistan: function () { return computeAsistanAnalysis(); },
+      testLiqAlarm: function () {
+        var snap = computeLiqSnapshot();
+        var curP = (snap && snap.curPrice) || liqLastZones.curPrice || 0;
+        var z = (snap && snap.shortZone) || liqLastZones.shortZone || { price: curP * 1.005, usd: 0 };
+        return triggerLiqAlert("short", z, curP, true);
+      }
     };
 
     requestAnimationFrame(loop);
