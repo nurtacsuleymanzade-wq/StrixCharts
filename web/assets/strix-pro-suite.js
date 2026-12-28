@@ -2149,6 +2149,8 @@
     drawKillZones();
     drawLiqHeatmap();
     drawSmartLines();
+    drawManualZones();
+    drawReversals();
     requestAnimationFrame(loop);
   }
 
@@ -2203,10 +2205,1430 @@
     sel.setAttribute("data-stx-pairs", "1");
   }
 
+
+  // ================================================================== 7-10. ORDER BOOK · BÖLGELER · TREND · DÖNÜŞ İŞARETLERİ (v9 panels)
+  function pnEsc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (ch) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch];
+    });
+  }
+  function pnLoad(key, def) {
+    try {
+      var raw = JSON.parse(localStorage.getItem(key) || "null");
+      if (raw && typeof raw === "object") return Object.assign({}, def, raw);
+    } catch (e) {}
+    return Object.assign({}, def);
+  }
+  function pnSave(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
+  function pnDecimals(step) {
+    var s = Number(step);
+    if (!isFinite(s) || s <= 0) return 2;
+    var str = s.toFixed(12).replace(/0+$/, "");
+    var i = str.indexOf(".");
+    return i < 0 ? 0 : str.length - i - 1;
+  }
+  function pnFmtP(p, dec) {
+    if (!isFinite(p)) return "—";
+    return Number(p).toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  }
+  function pnFmtQ(q) {
+    if (!isFinite(q)) return "—";
+    var a = Math.abs(q);
+    if (a >= 1e9) return (q / 1e9).toFixed(2) + "B";
+    if (a >= 1e6) return (q / 1e6).toFixed(2) + "M";
+    if (a >= 1e4) return (q / 1e3).toFixed(1) + "K";
+    if (a >= 100) return q.toFixed(0);
+    if (a >= 1) return q.toFixed(2);
+    return q.toFixed(3);
+  }
+  function pnLastPrice() {
+    var c = getCandles();
+    if (!c) return NaN;
+    var n = c.t.length;
+    var rn = replayNow();
+    if (rn !== null) { while (n > 0 && c.t[n - 1] > rn) n--; }
+    return n > 0 ? Number(c.c[n - 1]) : NaN;
+  }
+  function pnTopBelowToolbar() {
+    var hdr = document.querySelector("header.toolbar");
+    return (hdr && !document.body.classList.contains("stx-topbar-collapsed")) ? (Math.round(hdr.getBoundingClientRect().bottom) + 12) : 26;
+  }
+  // Shared floating panel behaviour: draggable, collapsible, position + open state in localStorage.
+  function pnMakePanel(opts) {
+    var st = pnLoad(opts.ls, { open: false, collapsed: false, left: null, top: null });
+    st.open = !!st.open;
+    var panel = document.createElement("div");
+    panel.id = opts.id;
+    panel.className = "stx-fp " + opts.cls + (st.open ? "" : " hidden") + (st.collapsed ? " collapsed" : "");
+    panel.innerHTML =
+      "<div class='stx-fp-head'>" +
+      "<div class='stx-fp-title'>" + opts.title + " <span class='stx-ss-sym' data-fp-sym>" + pnEsc(getSymbol()) + "</span></div>" +
+      "<div class='stx-ss-acts'>" +
+      "<button type='button' class='stx-pop-close' data-fp-min title='Küçült / Büyüt'>—</button>" +
+      "<button type='button' class='stx-pop-close' data-fp-close title='Kapat'>✕</button>" +
+      "</div></div>" +
+      "<div class='stx-fp-body'>" + opts.body + "</div>";
+    document.body.appendChild(panel);
+    function placeDefault() {
+      if (panel.dataset.dragged) return;
+      var lb = document.getElementById("live-bar");
+      var base = pnTopBelowToolbar();
+      if (lb && !lb.classList.contains("hidden")) base = Math.max(base, Math.round(lb.getBoundingClientRect().bottom) + 10);
+      panel.style.top = (base + opts.defTopExtra) + "px";
+    }
+    if (isFinite(st.left) && st.left !== null && isFinite(st.top) && st.top !== null) {
+      panel.style.left = Math.max(4, Math.min(window.innerWidth - 80, st.left)) + "px";
+      panel.style.top = Math.max(4, Math.min(window.innerHeight - 40, st.top)) + "px";
+      panel.dataset.dragged = "1";
+    } else {
+      panel.style.left = opts.defLeft + "px";
+      panel.style.top = pnTopBelowToolbar() + opts.defTopExtra + "px";
+    }
+    var head = panel.querySelector(".stx-fp-head");
+    makeDraggable(panel, head);
+    function savePos() {
+      if (!panel.dataset.dragged) return;
+      var r = panel.getBoundingClientRect();
+      st.left = Math.round(r.left); st.top = Math.round(r.top);
+      pnSave(opts.ls, st);
+    }
+    window.addEventListener("mouseup", function () { setTimeout(savePos, 0); });
+    var btn = document.createElement("button");
+    btn.id = opts.btnId;
+    btn.type = "button";
+    btn.className = "btn " + opts.btnCls + (st.open ? " active" : "");
+    btn.textContent = opts.btnText;
+    btn.title = opts.btnTitle;
+    opts.toolbar.appendChild(btn);
+    function setOpen(next) {
+      st.open = !!next;
+      pnSave(opts.ls, st);
+      btn.classList.toggle("active", st.open);
+      panel.classList.toggle("hidden", !st.open);
+      if (st.open) { placeDefault(); setTimeout(placeDefault, 400); }
+      if (opts.onToggle) opts.onToggle(st.open);
+    }
+    btn.addEventListener("click", function (ev) { ev.stopPropagation(); setOpen(!st.open); });
+    panel.querySelector("[data-fp-close]").addEventListener("click", function () { setOpen(false); });
+    panel.querySelector("[data-fp-min]").addEventListener("click", function () {
+      st.collapsed = !st.collapsed;
+      pnSave(opts.ls, st);
+      panel.classList.toggle("collapsed", st.collapsed);
+    });
+    setTimeout(placeDefault, 600);
+    setTimeout(placeDefault, 2500);
+    window.addEventListener("resize", placeDefault);
+    return {
+      panel: panel, btn: btn, state: st,
+      isOpen: function () { return st.open; },
+      setOpen: setOpen,
+      save: function () { pnSave(opts.ls, st); },
+      setSym: function () { var s = panel.querySelector("[data-fp-sym]"); if (s) s.textContent = getSymbol(); }
+    };
+  }
+
+  // ------------------------------------------------------------------ 7. ORDER BOOK PANEL
+  var OB_META = {
+    BTCUSDT: [0.1, 3], ETHUSDT: [0.01, 3], SOLUSDT: [0.01, 2], PAXGUSDT: [0.01, 3], XAUUSDT: [0.01, 3],
+    XAUTUSDT: [0.01, 3], XAGUSDT: [0.01, 3], CLUSDT: [0.01, 2], BZUSDT: [0.01, 2], XRPUSDT: [0.0001, 1],
+    BNBUSDT: [0.01, 2], DOGEUSDT: [0.00001, 0], HYPEUSDT: [0.001, 2], ADAUSDT: [0.0001, 0], SUIUSDT: [0.0001, 1],
+    LINKUSDT: [0.001, 2], LTCUSDT: [0.01, 3], AVAXUSDT: [0.001, 0], NEARUSDT: [0.001, 0], TAOUSDT: [0.01, 3],
+    "1000PEPEUSDT": [0.0000001, 0], TRXUSDT: [0.00001, 0], DOTUSDT: [0.0001, 1], ENAUSDT: [0.00001, 0],
+    WLDUSDT: [0.0001, 0], UNIUSDT: [0.001, 0]
+  };
+  var OB_LS = "strix_ob_panel_v1";
+  var obUi = null, obWs = null, obGen = 0, obRetry = 0, obReTimer = null, obWatchTimer = null, obRestTimer = null;
+  var obLastMsg = 0, obWsBook = null, obRestBook = null, obSym = "", obStatus = "kapalı", obRenderPending = false;
+  var obLastUpdateId = 0, obUpdates = 0;
+
+  function obMeta(sym) {
+    var m = OB_META[sym];
+    if (m) return { tick: m[0], qdec: m[1] };
+    var p = pnLastPrice();
+    var tick = !isFinite(p) ? 0.01 : (p >= 1000 ? 0.1 : p >= 10 ? 0.01 : p >= 1 ? 0.001 : p >= 0.01 ? 0.00001 : 0.0000001);
+    return { tick: tick, qdec: 3 };
+  }
+  function obGroupMult() { return Math.max(1, Number(obUi && obUi.state.group) || 1); }
+
+  function obSetStatus(s) {
+    obStatus = s;
+    if (!obUi) return;
+    var el = obUi.panel.querySelector("[data-ob-status]");
+    if (el) { el.textContent = s; el.className = "stx-ob-status" + (s === "canlı" ? " ok" : (s.indexOf("REST") >= 0 ? " warn" : "")); }
+  }
+
+  function obCloseWs() {
+    obGen++;
+    if (obReTimer) { clearTimeout(obReTimer); obReTimer = null; }
+    if (obWs) {
+      try { obWs.onopen = obWs.onmessage = obWs.onclose = obWs.onerror = null; obWs.close(); } catch (e) {}
+      obWs = null;
+    }
+  }
+  function obConnect(sym) {
+    obCloseWs();
+    if (!obUi || !obUi.isOpen()) return;
+    var gen = obGen;
+    obSetStatus("bağlanıyor");
+    try {
+      var ws = new WebSocket("wss://fstream.binance.com/ws/" + sym.toLowerCase() + "@depth20@100ms");
+      obWs = ws;
+      ws.onopen = function () {
+        if (gen !== obGen) { try { ws.close(); } catch (e) {} return; }
+        obRetry = 0;
+        obLastMsg = Date.now();
+      };
+      ws.onmessage = function (ev) {
+        if (gen !== obGen) return;
+        obLastMsg = Date.now();
+        try {
+          var d = JSON.parse(ev.data);
+          var b = d.b || d.bids, a = d.a || d.asks;
+          if (!b || !a) return;
+          if (d.s && String(d.s).toUpperCase() !== sym) return;
+          obWsBook = {
+            bids: b.map(function (x) { return [parseFloat(x[0]), parseFloat(x[1])]; }),
+            asks: a.map(function (x) { return [parseFloat(x[0]), parseFloat(x[1])]; }),
+            ts: Date.now()
+          };
+          obUpdates++;
+          obSetStatus("canlı");
+          obScheduleRender();
+        } catch (e) {}
+      };
+      ws.onerror = function () {};
+      ws.onclose = function () {
+        if (gen !== obGen) return;
+        obWs = null;
+        if (!obUi.isOpen()) return;
+        obSetStatus(obRestBook ? "REST yedek" : "yeniden bağlanıyor");
+        var delay = Math.min(30000, 1500 * Math.pow(2, Math.min(4, obRetry++)));
+        obReTimer = setTimeout(function () { if (gen === obGen) obConnect(sym); }, delay);
+      };
+    } catch (e) {
+      obSetStatus("REST yedek");
+    }
+  }
+  async function obFetchRest(sym) {
+    try {
+      var r = await fetch("https://fapi.binance.com/fapi/v1/depth?symbol=" + encodeURIComponent(sym) + "&limit=500");
+      if (!r.ok) return;
+      var d = await r.json();
+      if (getSymbol() !== sym || !obUi || !obUi.isOpen()) return;
+      obRestBook = {
+        bids: (d.bids || []).map(function (x) { return [parseFloat(x[0]), parseFloat(x[1])]; }),
+        asks: (d.asks || []).map(function (x) { return [parseFloat(x[0]), parseFloat(x[1])]; }),
+        ts: Date.now()
+      };
+      var wsFresh = obWsBook && Date.now() - obWsBook.ts < 5000;
+      if (!wsFresh) { obSetStatus("REST yedek"); obScheduleRender(); }
+      else if (obGroupMult() > 1) obScheduleRender();
+    } catch (e) {}
+  }
+  function obMerged() {
+    var ws = obWsBook && Date.now() - obWsBook.ts < 6000 ? obWsBook : null;
+    var rest = obRestBook;
+    if (!ws) return rest ? { bids: rest.bids, asks: rest.asks } : null;
+    if (!rest || obGroupMult() <= 1) return { bids: ws.bids, asks: ws.asks };
+    var bids = ws.bids.slice(), asks = ws.asks.slice();
+    var lowBid = bids.length ? bids[bids.length - 1][0] : -Infinity;
+    var highAsk = asks.length ? asks[asks.length - 1][0] : Infinity;
+    rest.bids.forEach(function (x) { if (x[0] < lowBid) bids.push(x); });
+    rest.asks.forEach(function (x) { if (x[0] > highAsk) asks.push(x); });
+    return { bids: bids, asks: asks };
+  }
+  function obGroupLevels(levels, g, isBid) {
+    if (g <= 1.0000001 * 0 + obTickCache) {
+      // fallthrough handled below
+    }
+    var out = [], map = {};
+    var eps = g * 1e-6;
+    for (var i = 0; i < levels.length; i++) {
+      var p = levels[i][0], q = levels[i][1];
+      if (!(q > 0)) continue;
+      var k = isBid ? Math.floor(p / g + 1e-6) : Math.ceil(p / g - 1e-6);
+      var key = String(k);
+      if (!map[key]) { map[key] = { price: k * g, size: 0 }; out.push(map[key]); }
+      map[key].size += q;
+    }
+    out.sort(function (a, b) { return isBid ? b.price - a.price : a.price - b.price; });
+    return out;
+  }
+  var obTickCache = 0.1;
+
+  function obScheduleRender() {
+    if (obRenderPending) return;
+    obRenderPending = true;
+    setTimeout(function () { obRenderPending = false; obRender(); }, 180);
+  }
+  function obRowHtml(lv, side, maxCum, dec, wallThr) {
+    var cumPct = maxCum > 0 ? Math.min(100, lv.cum / maxCum * 100) : 0;
+    var sizePct = maxCum > 0 ? Math.min(100, lv.size / maxCum * 100) : 0;
+    var wall = lv.size >= wallThr && wallThr > 0;
+    return "<div class='stx-ob-row " + side + (wall ? " wall" : "") + "' title='" + (wall ? "Büyük duvar: medyanın " : "") + (wall ? (lv.size / Math.max(1e-12, obMedianShown)).toFixed(1) + " katı" : "") + "'>" +
+      "<span class='stx-ob-bar' style='width:" + cumPct.toFixed(1) + "%'></span>" +
+      "<span class='stx-ob-bar2' style='width:" + sizePct.toFixed(1) + "%'></span>" +
+      "<span class='p'>" + pnFmtP(lv.price, dec) + (wall ? " <b class='stx-ob-walltag'>DUVAR</b>" : "") + "</span>" +
+      "<span class='s'>" + pnFmtQ(lv.size) + "</span>" +
+      "<span class='c'>" + pnFmtQ(lv.cum) + "</span></div>";
+  }
+  var obMedianShown = 0;
+  function obRender() {
+    if (!obUi || !obUi.isOpen()) return;
+    var body = obUi.panel.querySelector("[data-ob-rows]");
+    if (!body) return;
+    var sym = getSymbol();
+    var book = obMerged();
+    if (!book || !book.bids.length || !book.asks.length) {
+      body.innerHTML = "<div class='stx-ob-empty'>Emir defteri verisi bekleniyor…</div>";
+      return;
+    }
+    var meta = obMeta(sym);
+    obTickCache = meta.tick;
+    var mult = obGroupMult();
+    var g = meta.tick * mult;
+    var dec = pnDecimals(g);
+    var bids = obGroupLevels(book.bids, g, true);
+    var asks = obGroupLevels(book.asks, g, false);
+    var bestBid = bids[0].price, bestAsk = asks[0].price;
+    var mid = (bestBid + bestAsk) / 2;
+    var spread = bestAsk - bestBid;
+    var spreadPct = mid > 0 ? spread / mid * 100 : 0;
+    var N = 12;
+    var aShow = asks.slice(0, N), bShow = bids.slice(0, N);
+    var cum = 0;
+    aShow.forEach(function (x) { cum += x.size; x.cum = cum; });
+    cum = 0;
+    bShow.forEach(function (x) { cum += x.size; x.cum = cum; });
+    var maxCum = Math.max(aShow.length ? aShow[aShow.length - 1].cum : 0, bShow.length ? bShow[bShow.length - 1].cum : 0);
+    var sizes = aShow.concat(bShow).map(function (x) { return x.size; }).sort(function (a, b) { return a - b; });
+    var median = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
+    var mean = sizes.length ? sizes.reduce(function (a, b) { return a + b; }, 0) / sizes.length : 0;
+    obMedianShown = median;
+    var wallMult = Math.max(2, Number(obUi.state.wallMult) || 4);
+    var wallThr = Math.max(median * wallMult, mean * 2);
+    var bidSum = 0, askSum = 0;
+    bids.slice(0, 20).forEach(function (x) { bidSum += x.size; });
+    asks.slice(0, 20).forEach(function (x) { askSum += x.size; });
+    var tot = bidSum + askSum;
+    var bidPct = tot > 0 ? bidSum / tot * 100 : 50;
+    var html = "";
+    for (var i = aShow.length - 1; i >= 0; i--) html += obRowHtml(aShow[i], "ask", maxCum, dec, wallThr);
+    html += "<div class='stx-ob-mid'><span>Spread <b>" + pnFmtP(spread, Math.max(dec, pnDecimals(meta.tick))) + "</b> (%" + spreadPct.toFixed(4) + ")</span><span>Orta <b>" + pnFmtP(mid, Math.max(dec, pnDecimals(meta.tick))) + "</b></span></div>";
+    for (var j = 0; j < bShow.length; j++) html += obRowHtml(bShow[j], "bid", maxCum, dec, wallThr);
+    body.innerHTML = html;
+    var ib = obUi.panel.querySelector("[data-ob-imb]");
+    if (ib) {
+      ib.innerHTML = "<div class='stx-ob-imb-b' style='width:" + bidPct.toFixed(1) + "%'></div>" +
+        "<span class='l'>Alış %" + bidPct.toFixed(1) + "</span><span class='r'>Satış %" + (100 - bidPct).toFixed(1) + "</span>";
+    }
+    obUi.setSym();
+  }
+  function obStart() {
+    var sym = getSymbol();
+    obSym = sym;
+    obWsBook = null; obRestBook = null; obUpdates = 0;
+    obConnect(sym);
+    obFetchRest(sym);
+    if (obRestTimer) clearInterval(obRestTimer);
+    obRestTimer = setInterval(function () { if (obUi && obUi.isOpen()) obFetchRest(getSymbol()); }, 2000);
+    if (obWatchTimer) clearInterval(obWatchTimer);
+    obWatchTimer = setInterval(function () {
+      if (!obUi || !obUi.isOpen()) return;
+      // keepalive watchdog: depth20@100ms streams every 100ms; silence > 8s means a dead socket
+      if (obWs && obLastMsg && Date.now() - obLastMsg > 8000) { try { obWs.close(); } catch (e) {} }
+      if (!obWs && obWsBook && Date.now() - obWsBook.ts > 6000) obScheduleRender();
+    }, 3000);
+    obRender();
+  }
+  function obStop() {
+    obCloseWs();
+    if (obRestTimer) { clearInterval(obRestTimer); obRestTimer = null; }
+    if (obWatchTimer) { clearInterval(obWatchTimer); obWatchTimer = null; }
+    obSetStatus("kapalı");
+  }
+  function obOnSymbol() {
+    if (!obUi) return;
+    obUi.setSym();
+    if (obUi.isOpen()) obStart();
+    else { obWsBook = null; obRestBook = null; }
+  }
+  function ensureOrderBookPanel(tbFeat) {
+    if (obUi) return;
+    var groups = [1, 2, 5, 10, 25, 50, 100];
+    obUi = pnMakePanel({
+      id: "stx-ob-panel", cls: "stx-ob-panel", ls: OB_LS, toolbar: tbFeat,
+      btnId: "ob-toggle", btnCls: "stx-ob-btn", btnText: "Order Book",
+      btnTitle: "Order Book · Binance vadeli canlı emir defteri (alış / satış derinliği, duvarlar)",
+      title: "Order Book", defLeft: 14, defTopExtra: 0,
+      body:
+        "<div class='stx-ob-tools'>" +
+        "<label>Gruplama <select data-ob-group>" + groups.map(function (m) { return "<option value='" + m + "'>" + m + "× tick</option>"; }).join("") + "</select></label>" +
+        "<label title='Medyan seviye büyüklüğünün kaç katından büyük emirler duvar sayılsın'>Duvar <select data-ob-wall>" + [3, 4, 5, 8].map(function (m) { return "<option value='" + m + "'>" + m + "× medyan</option>"; }).join("") + "</select></label>" +
+        "<span class='stx-ob-status' data-ob-status>kapalı</span>" +
+        "</div>" +
+        "<div class='stx-ob-imb' data-ob-imb></div>" +
+        "<div class='stx-ob-cols'><span>Fiyat</span><span>Miktar</span><span>Toplam</span></div>" +
+        "<div class='stx-ob-rows' data-ob-rows><div class='stx-ob-empty'>Emir defteri verisi bekleniyor…</div></div>" +
+        "<div class='stx-ob-foot'>Binance USDT-M vadeli · üstte satışlar (kırmızı), altta alışlar (yeşil)</div>",
+      onToggle: function (open) { if (open) obStart(); else obStop(); }
+    });
+    var gs = obUi.panel.querySelector("[data-ob-group]");
+    gs.value = String(obGroupMult());
+    gs.addEventListener("change", function () { obUi.state.group = Number(gs.value) || 1; obUi.save(); obRender(); if (obGroupMult() > 1) obFetchRest(getSymbol()); });
+    var ws = obUi.panel.querySelector("[data-ob-wall]");
+    ws.value = String(Math.max(2, Number(obUi.state.wallMult) || 4));
+    ws.addEventListener("change", function () { obUi.state.wallMult = Number(ws.value) || 4; obUi.save(); obRender(); });
+    if (obUi.isOpen()) obStart();
+  }
+
+  // ------------------------------------------------------------------ 8. BÖLGELER PANEL (manual zones only)
+  var ZN_LS = "strix_zones_panel_v1";
+  var ZN_DATA_LS = "strix_manual_zones_v1";
+  var ZN_TYPES = {
+    destek: { label: "Destek", color: "#22c55e" },
+    direnc: { label: "Direnç", color: "#ef4444" },
+    arz: { label: "Arz", color: "#f97316" },
+    talep: { label: "Talep", color: "#38bdf8" },
+    diger: { label: "Diğer", color: "#a855f7" }
+  };
+  var znUi = null, znCanvas = null, znEditId = null, znAlarmState = {}, znListSig = "";
+  function znAll() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(ZN_DATA_LS) || "{}");
+      return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    } catch (e) { return {}; }
+  }
+  function znSaveAll(all) { pnSave(ZN_DATA_LS, all); }
+  function znFor(sym) {
+    var all = znAll();
+    return Array.isArray(all[sym]) ? all[sym] : [];
+  }
+  function znSetFor(sym, arr) {
+    var all = znAll();
+    if (arr.length) all[sym] = arr; else delete all[sym];
+    znSaveAll(all);
+  }
+  function znNorm(z) {
+    var up = Number(z.upper), lo = Number(z.lower);
+    if (!isFinite(up) || !isFinite(lo)) return null;
+    if (lo > up) { var t = lo; lo = up; up = t; }
+    if (!(up > 0)) return null;
+    var type = ZN_TYPES[z.type] ? z.type : "diger";
+    return {
+      id: String(z.id || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7))),
+      name: String(z.name || "").slice(0, 80),
+      type: type,
+      color: /^#[0-9a-f]{6}$/i.test(z.color || "") ? z.color : ZN_TYPES[type].color,
+      upper: up, lower: lo,
+      tf: String(z.tf || "").slice(0, 30),
+      visible: z.visible !== false,
+      alarm: z.alarm === true
+    };
+  }
+  function znDistText(z, p) {
+    if (!isFinite(p) || p <= 0) return "—";
+    if (p >= z.lower && p <= z.upper) return "içinde";
+    if (p < z.lower) return "+" + ((z.lower - p) / p * 100).toFixed(2) + "%";
+    return "−" + ((p - z.upper) / p * 100).toFixed(2) + "%";
+  }
+  function znFormVals() {
+    var p = znUi.panel;
+    return {
+      name: p.querySelector("[data-zn-name]").value.trim(),
+      type: p.querySelector("[data-zn-type]").value,
+      color: p.querySelector("[data-zn-color]").value,
+      upper: parseFloat(String(p.querySelector("[data-zn-upper]").value).replace(",", ".")),
+      lower: parseFloat(String(p.querySelector("[data-zn-lower]").value).replace(",", ".")),
+      tf: p.querySelector("[data-zn-tf]").value.trim()
+    };
+  }
+  function znMsg(t, tone) {
+    var el = znUi.panel.querySelector("[data-zn-msg]");
+    if (el) { el.textContent = t || ""; el.className = "stx-zn-msg" + (tone ? " " + tone : ""); }
+  }
+  function znResetForm() {
+    var p = znUi.panel;
+    znEditId = null;
+    ["[data-zn-name]", "[data-zn-upper]", "[data-zn-lower]", "[data-zn-tf]"].forEach(function (s) { p.querySelector(s).value = ""; });
+    p.querySelector("[data-zn-save]").textContent = "Bölge Ekle";
+    p.querySelector("[data-zn-cancel]").classList.add("hidden");
+  }
+  function znSubmit() {
+    var v = znFormVals();
+    if (!isFinite(v.upper) && isFinite(v.lower)) v.upper = v.lower;
+    if (!isFinite(v.lower) && isFinite(v.upper)) v.lower = v.upper;
+    if (!isFinite(v.upper) || !isFinite(v.lower) || v.upper <= 0 || v.lower <= 0) { znMsg("Üst ve alt fiyat girin.", "err"); return; }
+    var sym = getSymbol();
+    var arr = znFor(sym);
+    if (znEditId) {
+      arr = arr.map(function (z) {
+        if (z.id !== znEditId) return z;
+        return znNorm(Object.assign({}, z, v, { id: z.id }));
+      }).filter(Boolean);
+      znMsg("Bölge güncellendi.", "ok");
+    } else {
+      var z = znNorm(Object.assign({}, v, { visible: true, alarm: false }));
+      if (!z) { znMsg("Geçersiz fiyat.", "err"); return; }
+      if (!z.name) z.name = ZN_TYPES[z.type].label;
+      arr.push(z);
+      znMsg("Bölge eklendi.", "ok");
+    }
+    znSetFor(sym, arr);
+    znResetForm();
+    znRenderList(true);
+  }
+  function znRenderList(force) {
+    if (!znUi) return;
+    var sym = getSymbol();
+    var arr = znFor(sym);
+    var p = pnLastPrice();
+    var sig = sym + "|" + JSON.stringify(arr) + "|" + (isFinite(p) ? p.toPrecision(8) : "");
+    if (!force && sig === znListSig) return;
+    znListSig = sig;
+    var box = znUi.panel.querySelector("[data-zn-list]");
+    var cnt = znUi.panel.querySelector("[data-zn-count]");
+    if (cnt) cnt.textContent = arr.length + " bölge";
+    if (!arr.length) {
+      box.innerHTML = "<div class='stx-zn-empty'>Bu paritede kayıtlı bölge yok. Bölgeleri yalnızca sen eklersin.</div>";
+      return;
+    }
+    var sorted = arr.slice().sort(function (a, b) { return b.upper - a.upper; });
+    box.innerHTML = sorted.map(function (z) {
+      var d = znDistText(z, p);
+      return "<div class='stx-zn-item" + (z.visible ? "" : " off") + "' data-id='" + pnEsc(z.id) + "'>" +
+        "<div class='stx-zn-row1'>" +
+        "<input type='checkbox' data-zn-vis " + (z.visible ? "checked" : "") + " title='Grafikte göster / gizle' />" +
+        "<span class='stx-zn-dot' style='background:" + pnEsc(z.color) + "'></span>" +
+        "<b class='stx-zn-name'>" + pnEsc(z.name || ZN_TYPES[z.type].label) + "</b>" +
+        "<span class='stx-zn-type'>" + ZN_TYPES[z.type].label + (z.tf ? " · " + pnEsc(z.tf) : "") + "</span>" +
+        "<span class='stx-zn-dist" + (d === "içinde" ? " in" : "") + "'>" + d + "</span>" +
+        "</div>" +
+        "<div class='stx-zn-row2'>" +
+        "<span class='stx-zn-range'>" + fmtPrice(z.lower) + " – " + fmtPrice(z.upper) + "</span>" +
+        "<label class='stx-zn-alarm' title='Fiyat bu bölgeye değince uygulama içi alarm ve (TG Mesaj ayarlıysa) Telegram bildirimi'><input type='checkbox' data-zn-alarm " + (z.alarm ? "checked" : "") + " /> Temas alarmı</label>" +
+        "<button type='button' class='stx-zn-mini' data-zn-edit title='Düzenle'>Düzenle</button>" +
+        "<button type='button' class='stx-zn-mini del' data-zn-del title='Sil'>Sil</button>" +
+        "</div></div>";
+    }).join("");
+  }
+  function znUpdateDistances() {
+    if (!znUi || !znUi.isOpen()) return;
+    var p = pnLastPrice();
+    var arr = znFor(getSymbol());
+    var byId = {};
+    arr.forEach(function (z) { byId[z.id] = z; });
+    znUi.panel.querySelectorAll(".stx-zn-item").forEach(function (it) {
+      var z = byId[it.getAttribute("data-id")];
+      var el = it.querySelector(".stx-zn-dist");
+      if (z && el) { var d = znDistText(z, p); el.textContent = d; el.classList.toggle("in", d === "içinde"); }
+    });
+  }
+  function znExport() {
+    var all = znAll();
+    var blob = new Blob([JSON.stringify({ app: "StrixCharts", type: "manual_zones", version: 1, exportedAt: new Date().toISOString(), zones: all }, null, 2)], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "strixcharts-bolgeler.json";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    znMsg("Dışa aktarıldı.", "ok");
+  }
+  function znImportFile(file) {
+    var rd = new FileReader();
+    rd.onload = function () {
+      try {
+        var j = JSON.parse(String(rd.result));
+        var src = j && j.zones && typeof j.zones === "object" ? j.zones : j;
+        var all = znAll();
+        var added = 0;
+        if (Array.isArray(src)) {
+          var sym = getSymbol();
+          var cur = znFor(sym);
+          src.forEach(function (z) { var n = znNorm(z); if (n) { n.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7); cur.push(n); added++; } });
+          all[sym] = cur;
+        } else if (src && typeof src === "object") {
+          Object.keys(src).forEach(function (sym) {
+            if (!Array.isArray(src[sym])) return;
+            var key = sym.toUpperCase();
+            var cur = Array.isArray(all[key]) ? all[key] : [];
+            var ids = {};
+            cur.forEach(function (z) { ids[z.id] = 1; });
+            src[sym].forEach(function (z) {
+              var n = znNorm(z);
+              if (!n) return;
+              if (ids[n.id]) n.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+              cur.push(n); added++;
+            });
+            all[key] = cur;
+          });
+        }
+        znSaveAll(all);
+        znRenderList(true);
+        znMsg(added + " bölge içe aktarıldı.", "ok");
+      } catch (e) { znMsg("JSON okunamadı.", "err"); }
+    };
+    rd.readAsText(file);
+  }
+  function drawManualZones() {
+    if (!znCanvas) return;
+    var chartEl = document.getElementById("chart");
+    if (!chartEl) return;
+    var arr = znFor(getSymbol()).filter(function (z) { return z.visible !== false; });
+    if (!arr.length) {
+      if (znCanvas.width) znCanvas.getContext("2d").clearRect(0, 0, znCanvas.width, znCanvas.height);
+      return;
+    }
+    var o = of();
+    if (!o || !o.candleSeries) return;
+    var sc = syncCanvas(znCanvas, chartEl);
+    if (!sc) return;
+    var ctx = sc.ctx, w = sc.w, h = sc.h;
+    var series = o.candleSeries;
+    var rightEdge = w - 64;
+    ctx.font = "700 10px Inter, system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+    arr.forEach(function (z) {
+      var y1 = series.priceToCoordinate(z.upper);
+      var y2 = series.priceToCoordinate(z.lower);
+      if (y1 == null || y2 == null) return;
+      var top = Math.min(y1, y2), bot = Math.max(y1, y2);
+      if (bot < 0 || top > h) return;
+      if (bot - top < 3) { var mid = (top + bot) / 2; top = mid - 1.5; bot = mid + 1.5; }
+      ctx.fillStyle = hexToRgba(z.color, 0.16);
+      ctx.fillRect(0, top, rightEdge, bot - top);
+      ctx.fillStyle = hexToRgba(z.color, 0.75);
+      ctx.fillRect(0, Math.round(top), rightEdge, 1);
+      ctx.fillRect(0, Math.round(bot) - 1, rightEdge, 1);
+      var lbl = (z.name || ZN_TYPES[z.type].label) + " · " + ZN_TYPES[z.type].label;
+      var tw = ctx.measureText(lbl).width;
+      var ly = Math.max(9, Math.min(h - 9, (top + bot) / 2));
+      ctx.fillStyle = "rgba(13, 18, 28, 0.72)";
+      ctx.fillRect(rightEdge - tw - 14, ly - 8, tw + 10, 16);
+      ctx.fillStyle = z.color;
+      ctx.fillText(lbl, rightEdge - tw - 9, ly);
+    });
+  }
+  async function znCheckAlarms() {
+    if (!isLiveMode()) return;
+    var sym = getSymbol();
+    var arr = znFor(sym);
+    if (!arr.some(function (z) { return z.alarm; })) return;
+    var c = getCandles();
+    var p = pnLastPrice();
+    if (!c || !isFinite(p)) return;
+    var n = c.t.length;
+    var hi = Number(c.h[n - 1]), lo = Number(c.l[n - 1]);
+    var now = Date.now();
+    for (var i = 0; i < arr.length; i++) {
+      var z = arr[i];
+      if (!z.alarm) continue;
+      var key = sym + ":" + z.id;
+      var touching = (p >= z.lower && p <= z.upper) || (isFinite(hi) && isFinite(lo) && hi >= z.lower && lo <= z.upper);
+      var st = znAlarmState[key] || { inside: false, last: 0 };
+      if (touching && !st.inside && now - st.last > 5 * 60000) {
+        st.last = now;
+        var nm = z.name || ZN_TYPES[z.type].label;
+        var title = "🔔 BÖLGE TEMASI · " + sym + " @ " + fmtPrice(p);
+        var sub = nm + " (" + ZN_TYPES[z.type].label + ") " + fmtPrice(z.lower) + " – " + fmtPrice(z.upper) + " · " + nowTsiClock();
+        playAlarmChime(p >= (z.lower + z.upper) / 2 ? "short" : "long");
+        showLiqToast("zone", title, sub);
+        var tg = readTgConfig();
+        if (tg.token && tg.chatId) {
+          sendTgAlert("🔔 StrixCharts · BÖLGE TEMASI\nParite: " + sym + " (" + getActiveTf() + ")\nAnlık Fiyat: " + fmtPrice(p) + "\nBölge: " + nm + " (" + ZN_TYPES[z.type].label + ") " + fmtPrice(z.lower) + " – " + fmtPrice(z.upper) + "\nSaat: " + nowTsiClock());
+        }
+      }
+      st.inside = touching;
+      znAlarmState[key] = st;
+    }
+  }
+  function ensureZonesPanel(tbFeat, chartEl) {
+    if (znUi) return;
+    znCanvas = document.createElement("canvas");
+    znCanvas.id = "stx-zones-canvas";
+    znCanvas.className = "stx-canvas";
+    chartEl.appendChild(znCanvas);
+    var typeOpts = Object.keys(ZN_TYPES).map(function (k) { return "<option value='" + k + "'>" + ZN_TYPES[k].label + "</option>"; }).join("");
+    znUi = pnMakePanel({
+      id: "stx-zn-panel", cls: "stx-zn-panel", ls: ZN_LS, toolbar: tbFeat,
+      btnId: "zones-toggle", btnCls: "stx-zn-btn", btnText: "Bölgeler",
+      btnTitle: "Bölgeler · kendi destek / direnç / arz / talep bölgelerini elle ekle",
+      title: "Bölgeler", defLeft: 350, defTopExtra: 0,
+      body:
+        "<div class='stx-zn-form'>" +
+        "<input type='text' data-zn-name placeholder='İsim / not' maxlength='80' />" +
+        "<div class='stx-zn-f2'><select data-zn-type>" + typeOpts + "</select><input type='color' data-zn-color value='" + ZN_TYPES.destek.color + "' title='Renk' /></div>" +
+        "<div class='stx-zn-f2'><input type='text' inputmode='decimal' data-zn-upper placeholder='Üst fiyat' /><input type='text' inputmode='decimal' data-zn-lower placeholder='Alt fiyat' /></div>" +
+        "<input type='text' data-zn-tf placeholder='Zaman dilimi notu (örn. 4h)' maxlength='30' />" +
+        "<div class='stx-zn-f3'>" +
+        "<button type='button' class='stx-zn-mini' data-zn-cur title='Şu anki fiyatı üst ve alt alana yazar'>Mevcut fiyattan ekle</button>" +
+        "<button type='button' class='stx-zn-primary' data-zn-save>Bölge Ekle</button>" +
+        "<button type='button' class='stx-zn-mini hidden' data-zn-cancel>Vazgeç</button>" +
+        "</div>" +
+        "<div class='stx-zn-msg' data-zn-msg></div>" +
+        "</div>" +
+        "<div class='stx-zn-listhead'><span data-zn-count>0 bölge</span><span class='stx-zn-io'>" +
+        "<button type='button' class='stx-zn-mini' data-zn-export title='Tüm bölgeleri JSON olarak indir'>Dışa aktar</button>" +
+        "<button type='button' class='stx-zn-mini' data-zn-import title='JSON dosyasından bölge yükle'>İçe aktar</button>" +
+        "<input type='file' accept='application/json,.json' data-zn-file class='hidden' /></span></div>" +
+        "<div class='stx-zn-list' data-zn-list></div>",
+      onToggle: function () { znRenderList(true); }
+    });
+    var p = znUi.panel;
+    p.querySelector("[data-zn-type]").addEventListener("change", function (e) {
+      p.querySelector("[data-zn-color]").value = ZN_TYPES[e.target.value].color;
+    });
+    p.querySelector("[data-zn-cur]").addEventListener("click", function () {
+      var px = pnLastPrice();
+      if (!isFinite(px)) { znMsg("Fiyat henüz yüklenmedi.", "err"); return; }
+      var s = String(Number(px.toPrecision(10)));
+      p.querySelector("[data-zn-upper]").value = s;
+      p.querySelector("[data-zn-lower]").value = s;
+      znMsg("Mevcut fiyat yazıldı; üst ve alt sınırı düzenleyip Bölge Ekle'ye bas.", "");
+    });
+    p.querySelector("[data-zn-save]").addEventListener("click", znSubmit);
+    p.querySelector("[data-zn-cancel]").addEventListener("click", function () { znResetForm(); znMsg("", ""); });
+    p.querySelector("[data-zn-export]").addEventListener("click", znExport);
+    var file = p.querySelector("[data-zn-file]");
+    p.querySelector("[data-zn-import]").addEventListener("click", function () { file.click(); });
+    file.addEventListener("change", function () { if (file.files && file.files[0]) znImportFile(file.files[0]); file.value = ""; });
+    p.querySelector("[data-zn-list]").addEventListener("click", function (ev) {
+      var it = ev.target.closest(".stx-zn-item");
+      if (!it) return;
+      var id = it.getAttribute("data-id");
+      var sym = getSymbol();
+      var arr = znFor(sym);
+      if (ev.target.hasAttribute("data-zn-del")) {
+        znSetFor(sym, arr.filter(function (z) { return z.id !== id; }));
+        if (znEditId === id) znResetForm();
+        znRenderList(true);
+      } else if (ev.target.hasAttribute("data-zn-edit")) {
+        var z = arr.filter(function (x) { return x.id === id; })[0];
+        if (!z) return;
+        znEditId = id;
+        p.querySelector("[data-zn-name]").value = z.name || "";
+        p.querySelector("[data-zn-type]").value = z.type;
+        p.querySelector("[data-zn-color]").value = z.color;
+        p.querySelector("[data-zn-upper]").value = String(z.upper);
+        p.querySelector("[data-zn-lower]").value = String(z.lower);
+        p.querySelector("[data-zn-tf]").value = z.tf || "";
+        p.querySelector("[data-zn-save]").textContent = "Kaydet";
+        p.querySelector("[data-zn-cancel]").classList.remove("hidden");
+        znMsg("Düzenleniyor…", "");
+      }
+    });
+    p.querySelector("[data-zn-list]").addEventListener("change", function (ev) {
+      var it = ev.target.closest(".stx-zn-item");
+      if (!it) return;
+      var id = it.getAttribute("data-id");
+      var sym = getSymbol();
+      var arr = znFor(sym);
+      var changed = false;
+      arr.forEach(function (z) {
+        if (z.id !== id) return;
+        if (ev.target.hasAttribute("data-zn-vis")) { z.visible = !!ev.target.checked; changed = true; }
+        if (ev.target.hasAttribute("data-zn-alarm")) { z.alarm = !!ev.target.checked; changed = true; delete znAlarmState[sym + ":" + id]; }
+      });
+      if (changed) { znSetFor(sym, arr); znRenderList(true); }
+    });
+    znRenderList(true);
+    setInterval(function () { znUpdateDistances(); znCheckAlarms(); }, 1500);
+    window.addEventListener("storage", function (e) { if (e.key === ZN_DATA_LS) znRenderList(true); });
+  }
+
+  // ------------------------------------------------------------------ shared candle maths (Trend + Dönüş İşaretleri)
+  function pnEma(arr, period) {
+    var out = new Array(arr.length);
+    if (!arr.length) return out;
+    var k = 2 / (period + 1), prev = arr[0];
+    out[0] = prev;
+    for (var i = 1; i < arr.length; i++) { prev = arr[i] * k + prev * (1 - k); out[i] = prev; }
+    return out;
+  }
+  function pnRsi(closes, period) {
+    var out = new Array(closes.length).fill(NaN);
+    if (closes.length <= period) return out;
+    var g = 0, l = 0;
+    for (var i = 1; i <= period; i++) { var d = closes[i] - closes[i - 1]; if (d > 0) g += d; else l -= d; }
+    g /= period; l /= period;
+    out[period] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    for (var j = period + 1; j < closes.length; j++) {
+      var dd = closes[j] - closes[j - 1];
+      g = (g * (period - 1) + Math.max(0, dd)) / period;
+      l = (l * (period - 1) + Math.max(0, -dd)) / period;
+      out[j] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+    }
+    return out;
+  }
+  function pnAtr(H, L, C, period) {
+    var n = C.length, tr = new Array(n), out = new Array(n).fill(NaN);
+    for (var i = 0; i < n; i++) {
+      tr[i] = i === 0 ? H[i] - L[i] : Math.max(H[i] - L[i], Math.abs(H[i] - C[i - 1]), Math.abs(L[i] - C[i - 1]));
+    }
+    if (n <= period) return out;
+    var s = 0;
+    for (var j = 1; j <= period; j++) s += tr[j];
+    out[period] = s / period;
+    for (var k = period + 1; k < n; k++) out[k] = (out[k - 1] * (period - 1) + tr[k]) / period;
+    return out;
+  }
+  function pnAdx(H, L, C, period) {
+    var n = C.length;
+    var res = { adx: NaN, pdi: NaN, mdi: NaN };
+    if (n < period * 3) return res;
+    var tr = [], pdm = [], mdm = [];
+    for (var i = 1; i < n; i++) {
+      var up = H[i] - H[i - 1], dn = L[i - 1] - L[i];
+      pdm.push(up > dn && up > 0 ? up : 0);
+      mdm.push(dn > up && dn > 0 ? dn : 0);
+      tr.push(Math.max(H[i] - L[i], Math.abs(H[i] - C[i - 1]), Math.abs(L[i] - C[i - 1])));
+    }
+    var atr = 0, sp = 0, sm = 0;
+    for (var j = 0; j < period; j++) { atr += tr[j]; sp += pdm[j]; sm += mdm[j]; }
+    var dxs = [], pdi = 0, mdi = 0;
+    for (var k = period; k < tr.length; k++) {
+      atr = atr - atr / period + tr[k];
+      sp = sp - sp / period + pdm[k];
+      sm = sm - sm / period + mdm[k];
+      pdi = atr > 0 ? 100 * sp / atr : 0;
+      mdi = atr > 0 ? 100 * sm / atr : 0;
+      dxs.push(pdi + mdi > 0 ? 100 * Math.abs(pdi - mdi) / (pdi + mdi) : 0);
+    }
+    if (dxs.length < period) return res;
+    var adx = 0;
+    for (var m = 0; m < period; m++) adx += dxs[m];
+    adx /= period;
+    for (var q = period; q < dxs.length; q++) adx = (adx * (period - 1) + dxs[q]) / period;
+    return { adx: adx, pdi: pdi, mdi: mdi };
+  }
+  // Confirmed fractal pivots: pivot needs k bars on each side; the right-side bars must exist (no repaint).
+  function pnPivots(H, L, n, k) {
+    var highs = [], lows = [];
+    for (var i = k; i < n - k; i++) {
+      var isH = true, isL = true;
+      for (var d = 1; d <= k; d++) {
+        if (H[i] < H[i - d] || H[i] <= H[i + d]) isH = false;
+        if (L[i] > L[i - d] || L[i] >= L[i + d]) isL = false;
+      }
+      if (isH) highs.push({ i: i, p: H[i] });
+      if (isL) lows.push({ i: i, p: L[i] });
+    }
+    return { highs: highs, lows: lows };
+  }
+  function pnSliceCandles(c, n) {
+    var o = { t: [], o: [], h: [], l: [], c: [], v: [], delta: [], cvd: [] };
+    var hasCvd = Array.isArray(c.cvd_c) && c.cvd_c.length >= n;
+    var hasBv = Array.isArray(c.bv) && Array.isArray(c.sv) && c.bv.length >= n;
+    var run = 0;
+    for (var i = 0; i < n; i++) {
+      o.t.push(c.t[i]); o.o.push(Number(c.o[i])); o.h.push(Number(c.h[i])); o.l.push(Number(c.l[i])); o.c.push(Number(c.c[i]));
+      o.v.push(Number(c.v ? c.v[i] : 0) || 0);
+      var dl = hasBv ? (Number(c.bv[i]) || 0) - (Number(c.sv[i]) || 0) : NaN;
+      o.delta.push(dl);
+      if (hasCvd) o.cvd.push(Number(c.cvd_c[i]));
+      else { run += isFinite(dl) ? dl : 0; o.cvd.push(run); }
+    }
+    o.hasFlow = hasBv || hasCvd;
+    return o;
+  }
+  function pnVisibleN(c) {
+    var n = c.t.length;
+    var rn = replayNow();
+    if (rn !== null) { while (n > 0 && c.t[n - 1] > rn) n--; }
+    return n;
+  }
+
+  // ------------------------------------------------------------------ 9. TREND PANEL
+  var TR_LS = "strix_trend_panel_v1";
+  var trUi = null, trCache = {}, trOi = {}, trLastKey = "", trBusy = false, trResult = null;
+  var TR_TF_SEC = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400 };
+
+  async function trKlines(sym, tf, limit) {
+    var key = sym + "|" + tf;
+    var hit = trCache[key];
+    if (hit && Date.now() - hit.ts < 60000) return hit.data;
+    var r = await fetch("https://fapi.binance.com/fapi/v1/klines?symbol=" + encodeURIComponent(sym) + "&interval=" + tf + "&limit=" + (limit || 300));
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    var rows = await r.json();
+    var d = { t: [], o: [], h: [], l: [], c: [], v: [], delta: [], cvd: [], hasFlow: true };
+    var run = 0;
+    rows.forEach(function (k) {
+      d.t.push(k[0] / 1000); d.o.push(+k[1]); d.h.push(+k[2]); d.l.push(+k[3]); d.c.push(+k[4]); d.v.push(+k[5]);
+      var dl = 2 * (+k[9]) - (+k[5]);
+      d.delta.push(dl); run += dl; d.cvd.push(run);
+    });
+    trCache[key] = { ts: Date.now(), data: d };
+    return d;
+  }
+  async function trOiChange(sym) {
+    var hit = trOi[sym];
+    if (hit && Date.now() - hit.ts < 120000) return hit.v;
+    var v = NaN;
+    try {
+      var r = await marketFetch("/api/market/oi?symbol=" + encodeURIComponent(sym) + "&period=15m");
+      if (r.ok) {
+        var d = await r.json();
+        var hst = d && Array.isArray(d.history) ? d.history : [];
+        if (hst.length >= 5) {
+          var a = Number(hst[Math.max(0, hst.length - 17)].sumOpenInterest), b = Number(hst[hst.length - 1].sumOpenInterest);
+          if (a > 0) v = (b - a) / a * 100;
+        }
+      }
+    } catch (e) {}
+    if (!isFinite(v)) {
+      try {
+        var r2 = await fetch("https://fapi.binance.com/futures/data/openInterestHist?symbol=" + encodeURIComponent(sym) + "&period=15m&limit=20");
+        if (r2.ok) {
+          var h2 = await r2.json();
+          if (Array.isArray(h2) && h2.length >= 5) {
+            var a2 = Number(h2[Math.max(0, h2.length - 17)].sumOpenInterest), b2 = Number(h2[h2.length - 1].sumOpenInterest);
+            if (a2 > 0) v = (b2 - a2) / a2 * 100;
+          }
+        }
+      } catch (e2) {}
+    }
+    trOi[sym] = { ts: Date.now(), v: v };
+    return v;
+  }
+  function trPct(x) { return (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(2) + "%"; }
+
+  // Classify one series. Returns {cls:'up'|'down'|'side', sub, conf, reasons[], metrics}
+  function trClassify(d, ctx) {
+    var n = d.c.length;
+    var reasons = [];
+    if (n < 40) return { cls: "side", sub: "", conf: 0, reasons: ["Yeterli mum verisi yok (" + n + " mum)."], metrics: {} };
+    var C = d.c, H = d.h, L = d.l;
+    var price = C[n - 1];
+    var e20 = pnEma(C, 20), e50 = pnEma(C, 50), e200 = n >= 60 ? pnEma(C, 200) : null;
+    var atr = pnAtr(H, L, C, 14);
+    var atrNow = atr[n - 1] || (price * 0.005);
+    var adxR = pnAdx(H, L, C, 14);
+    var piv = pnPivots(H, L, n, 3);
+    var hs = piv.highs.slice(-3), ls = piv.lows.slice(-3);
+    var score = 0, wsum = 0;
+
+    // 1. Market structure
+    var stTxt = "Yeterli swing noktası yok";
+    var stScore = 0;
+    if (hs.length >= 2 && ls.length >= 2) {
+      var hh = hs[hs.length - 1].p > hs[hs.length - 2].p, hl = ls[ls.length - 1].p > ls[ls.length - 2].p;
+      var lh = hs[hs.length - 1].p < hs[hs.length - 2].p, ll = ls[ls.length - 1].p < ls[ls.length - 2].p;
+      var h1 = fmtPrice(hs[hs.length - 2].p), h2 = fmtPrice(hs[hs.length - 1].p), l1 = fmtPrice(ls[ls.length - 2].p), l2 = fmtPrice(ls[ls.length - 1].p);
+      if (hh && hl) { stScore = 1; stTxt = "Yapı yükseliş: daha yüksek tepe (" + h1 + " → " + h2 + ") ve daha yüksek dip (" + l1 + " → " + l2 + ")."; }
+      else if (lh && ll) { stScore = -1; stTxt = "Yapı düşüş: daha düşük tepe (" + h1 + " → " + h2 + ") ve daha düşük dip (" + l1 + " → " + l2 + ")."; }
+      else if (hh && ll) { stScore = 0; stTxt = "Yapı karışık/genişleyen: tepe yükseldi (" + h1 + " → " + h2 + ") ama dip düştü (" + l1 + " → " + l2 + ")."; }
+      else if (lh && hl) { stScore = 0; stTxt = "Yapı daralıyor: tepe alçaldı (" + h1 + " → " + h2 + "), dip yükseldi (" + l1 + " → " + l2 + ")."; }
+      else { stScore = hh ? 0.5 : (ll ? -0.5 : 0); stTxt = "Yapı net değil: son swing tepeleri " + h1 + " → " + h2 + ", dipleri " + l1 + " → " + l2 + "."; }
+    }
+    score += stScore * 2; wsum += 2;
+    reasons.push(stTxt);
+
+    // 2. EMA position and slope
+    var slope50 = (e50[n - 1] - e50[Math.max(0, n - 11)]) / atrNow; // ATR units over 10 bars
+    var above20 = price > e20[n - 1], above50 = price > e50[n - 1];
+    var has200 = e200 && n >= 200;
+    var above200 = has200 ? price > e200[n - 1] : null;
+    var emaScore = 0;
+    if (e20[n - 1] > e50[n - 1] && above50) emaScore += 0.5;
+    if (e20[n - 1] < e50[n - 1] && !above50) emaScore -= 0.5;
+    if (slope50 > 0.3) emaScore += 0.3; else if (slope50 < -0.3) emaScore -= 0.3;
+    if (has200) { if (above200 && e50[n - 1] > e200[n - 1]) emaScore += 0.2; else if (!above200 && e50[n - 1] < e200[n - 1]) emaScore -= 0.2; }
+    emaScore = Math.max(-1, Math.min(1, emaScore));
+    score += emaScore * 2; wsum += 2;
+    var emaTxt = "Fiyat EMA20'nin " + (above20 ? "üstünde" : "altında") + ", EMA50'nin " + (above50 ? "üstünde" : "altında") +
+      (has200 ? ", EMA200'ün " + (above200 ? "üstünde" : "altında") : "") + ". EMA50 eğimi " + (slope50 > 0.3 ? "yukarı" : slope50 < -0.3 ? "aşağı" : "yatay") +
+      " (son 10 mumda " + (slope50 >= 0 ? "+" : "−") + Math.abs(slope50).toFixed(2) + " ATR).";
+    reasons.push(emaTxt);
+
+    // 3. Trend strength vs range
+    var lb = Math.min(48, n);
+    var hiR = -Infinity, loR = Infinity;
+    for (var i = n - lb; i < n; i++) { hiR = Math.max(hiR, H[i]); loR = Math.min(loR, L[i]); }
+    var widthAtr = (hiR - loR) / atrNow;
+    var adx = adxR.adx;
+    var ranging = (isFinite(adx) && adx < 18) || (isFinite(adx) && adx < 23 && Math.abs(slope50) < 0.25 && widthAtr < 9);
+    var adxTxt = isFinite(adx) ? "ADX " + adx.toFixed(1) + " (" + (adx < 20 ? "zayıf / yatay" : adx < 25 ? "orta" : "güçlü trend") + ")" : "ADX hesaplanamadı";
+    reasons.push(adxTxt + "; son " + lb + " mumun aralık genişliği " + widthAtr.toFixed(1) + " ATR, aralık " + fmtPrice(loR) + " – " + fmtPrice(hiR) + ".");
+
+    var norm = wsum ? score / wsum : 0;
+    var cls = "side";
+    if (!ranging && norm >= 0.3 && adxR.pdi >= adxR.mdi) cls = "up";
+    else if (!ranging && norm <= -0.3 && adxR.mdi > adxR.pdi) cls = "down";
+    else if (!ranging && norm >= 0.45) cls = "up";
+    else if (!ranging && norm <= -0.45) cls = "down";
+    // Strong structure + EMA agreement can override a borderline ADX
+    if (cls === "side" && stScore === 1 && emaScore >= 0.6 && isFinite(adx) && adx >= 22) cls = "up";
+    if (cls === "side" && stScore === -1 && emaScore <= -0.6 && isFinite(adx) && adx >= 22) cls = "down";
+
+    var sub = "";
+    if (cls === "side") {
+      // Accumulation / distribution inside the range
+      var acc = 0, dist = 0;
+      var half = Math.floor(lb / 2);
+      if (d.hasFlow) {
+        var cvdChg = d.cvd[n - 1] - d.cvd[n - lb];
+        var volSum = 0;
+        for (var v = n - lb; v < n; v++) volSum += d.v[v];
+        var cvdNorm = volSum > 0 ? cvdChg / volSum : 0;
+        var posInRange = hiR > loR ? (price - loR) / (hiR - loR) : 0.5;
+        if (cvdNorm > 0.04) { acc += 1.5; reasons.push("CVD (alıcı−satıcı farkı) yatay aralıkta yükseliyor: hacmin %" + (cvdNorm * 100).toFixed(1) + "'i kadar net alım var → toplama işareti."); }
+        else if (cvdNorm < -0.04) { dist += 1.5; reasons.push("CVD yatay aralıkta düşüyor: hacmin %" + (-cvdNorm * 100).toFixed(1) + "'i kadar net satış var → dağıtım işareti."); }
+        else reasons.push("CVD yatay: aralıkta belirgin net alım ya da satış yok.");
+        // volume on up vs down candles
+        var upV = 0, dnV = 0;
+        for (var u = n - lb; u < n; u++) { if (C[u] >= d.o[u]) upV += d.v[u]; else dnV += d.v[u]; }
+        if (upV > dnV * 1.25) { acc += 0.7; reasons.push("Yeşil mumların hacmi kırmızı mumlardan belirgin fazla (" + (upV / Math.max(1e-9, dnV)).toFixed(2) + "×)."); }
+        else if (dnV > upV * 1.25) { dist += 0.7; reasons.push("Kırmızı mumların hacmi yeşil mumlardan belirgin fazla (" + (dnV / Math.max(1e-9, upV)).toFixed(2) + "×)."); }
+        if (posInRange < 0.35 && cvdNorm > 0) acc += 0.4;
+        if (posInRange > 0.65 && cvdNorm < 0) dist += 0.4;
+      }
+      if (ctx && isFinite(ctx.oiChg)) {
+        var pChg = (price - C[n - lb]) / C[n - lb] * 100;
+        if (ctx.oiChg > 1.5 && Math.abs(pChg) < 1.5) {
+          reasons.push("Açık pozisyon (OI) son ~4 saatte " + trPct(ctx.oiChg) + " arttı, fiyat ise yatay (" + trPct(pChg) + "): pozisyon birikiyor.");
+        } else {
+          reasons.push("Açık pozisyon (OI) değişimi son ~4 saatte " + trPct(ctx.oiChg) + ".");
+        }
+      }
+      if (ctx && isFinite(ctx.funding)) {
+        var f = ctx.funding * 100;
+        if (f < -0.005) { acc += 0.6; reasons.push("Funding negatif (%" + f.toFixed(4) + "): short tarafı kalabalık, sıkışma yukarı yönlü çözülebilir."); }
+        else if (f > 0.03) { dist += 0.6; reasons.push("Funding yüksek pozitif (%" + f.toFixed(4) + "): long tarafı kalabalık, dağıtım riski."); }
+        else reasons.push("Funding nötr (%" + f.toFixed(4) + ").");
+      }
+      if (acc >= dist + 1) sub = "Akümülasyon";
+      else if (dist >= acc + 1) sub = "Dağıtım";
+      else sub = "Yatay";
+      if (sub === "Yatay") reasons.push("Akümülasyon ile dağıtım işaretleri birbirini dengeliyor, alt etiket belirsiz.");
+    }
+
+    var agree = cls === "up" ? norm : cls === "down" ? -norm : 1 - Math.abs(norm);
+    var conf = 50 + agree * 35;
+    if (isFinite(adx)) {
+      if (cls === "side") conf += adx < 20 ? 8 : -4;
+      else conf += adx >= 25 ? 8 : 0;
+    }
+    if ((cls === "up" && stScore === 1) || (cls === "down" && stScore === -1)) conf += 5;
+    conf = Math.round(Math.max(35, Math.min(95, conf)));
+    return { cls: cls, sub: sub, conf: conf, reasons: reasons, metrics: { adx: adx, norm: norm, stScore: stScore, emaScore: emaScore } };
+  }
+  function trLabel(r) {
+    if (!r) return "—";
+    if (r.cls === "up") return "YÜKSELİŞ";
+    if (r.cls === "down") return "DÜŞÜŞ";
+    return "YATAY TREND";
+  }
+  function trShort(r) {
+    if (!r || !r.conf) return "—";
+    return r.cls === "up" ? "Yükseliş" : r.cls === "down" ? "Düşüş" : "Yatay";
+  }
+  function trChartSeries() {
+    var c = getCandles();
+    if (!c) return null;
+    var n = pnVisibleN(c);
+    if (n < 40) return null;
+    return pnSliceCandles(c, n);
+  }
+  async function trCompute(force) {
+    if (!trUi || !trUi.isOpen() || trBusy) return;
+    var sym = getSymbol();
+    var tf = getActiveTf();
+    trBusy = true;
+    try {
+      var ctx = { oiChg: NaN, funding: NaN };
+      var jobs = [trOiChange(sym).catch(function () { return NaN; })];
+      var tfs = ["15m", "1h", "4h"];
+      tfs.forEach(function (t) { jobs.push(trKlines(sym, t, 300).catch(function () { return null; })); });
+      var cur = trChartSeries();
+      var curFromChart = !!cur;
+      if (!cur) jobs.push(trKlines(sym, TR_TF_SEC[tf] ? tf : "5m", 300).catch(function () { return null; }));
+      var res = await Promise.all(jobs);
+      if (getSymbol() !== sym) return;
+      ctx.oiChg = res[0];
+      if (frData && frData.symbol === sym && isFinite(Number(frData.lastFundingRate))) ctx.funding = Number(frData.lastFundingRate);
+      if (!isFinite(ctx.funding)) {
+        try {
+          var rf = await fetch("https://fapi.binance.com/fapi/v1/premiumIndex?symbol=" + encodeURIComponent(sym));
+          if (rf.ok) { var pf = await rf.json(); if (pf && isFinite(Number(pf.lastFundingRate))) ctx.funding = Number(pf.lastFundingRate); }
+        } catch (e3) {}
+      }
+      if (!cur) cur = res[4];
+      var main = cur ? trClassify(cur, ctx) : { cls: "side", sub: "", conf: 0, reasons: ["Mum verisi alınamadı."], metrics: {} };
+      var mtf = tfs.map(function (t, i) { var d = res[1 + i]; return { tf: t, r: d ? trClassify(d, null) : null }; });
+      trResult = { sym: sym, tf: tf, main: main, mtf: mtf, at: Date.now(), src: curFromChart ? "grafik" : "Binance" };
+      trRender();
+    } catch (e) {
+    } finally { trBusy = false; }
+  }
+  function trRender() {
+    if (!trUi) return;
+    var body = trUi.panel.querySelector("[data-tr-body]");
+    if (!body) return;
+    trUi.setSym();
+    var x = trResult;
+    if (!x || x.sym !== getSymbol()) { body.innerHTML = "<div class='stx-ob-empty'>Trend hesaplanıyor…</div>"; return; }
+    var m = x.main;
+    var clsName = m.cls === "up" ? "up" : m.cls === "down" ? "down" : "side";
+    var title = trLabel(m) + (m.cls === "side" && m.sub && m.sub !== "Yatay" ? " · " + m.sub : "");
+    var mtfHtml = x.mtf.map(function (t) {
+      var c = t.r ? t.r.cls : "";
+      return "<div class='stx-tr-mtf-i " + c + "'><span>" + t.tf + "</span><b>" + trShort(t.r) + "</b></div>";
+    }).join("");
+    body.innerHTML =
+      "<div class='stx-tr-main " + clsName + "'><div class='stx-tr-lbl'>" + title + "</div>" +
+      "<div class='stx-tr-meta'>" + pnEsc(x.sym) + " · " + pnEsc(x.tf) + " · Güven %" + m.conf + "</div>" +
+      "<div class='stx-tr-conf'><div style='width:" + m.conf + "%'></div></div></div>" +
+      "<div class='stx-tr-mtf'>" + mtfHtml + "</div>" +
+      "<div class='stx-tr-why'><div class='stx-tr-why-t'>NEDEN?</div><ul>" + m.reasons.map(function (r) { return "<li>" + pnEsc(r) + "</li>"; }).join("") + "</ul></div>" +
+      "<div class='stx-ob-foot'>Güncelleme " + new Date(x.at + 3 * 3600 * 1000).toISOString().slice(11, 16) + " TSİ · yalnızca bilgi, grafiğe çizim yapılmaz</div>";
+  }
+  function ensureTrendPanel(tbFeat) {
+    if (trUi) return;
+    trUi = pnMakePanel({
+      id: "stx-tr-panel", cls: "stx-tr-panel", ls: TR_LS, toolbar: tbFeat,
+      btnId: "trend-toggle", btnCls: "stx-tr-btn", btnText: "Trend",
+      btnTitle: "Trend · yükseliş / düşüş / yatay trend sınıflandırması ve nedenleri",
+      title: "Trend", defLeft: 690, defTopExtra: 0,
+      body: "<div data-tr-body><div class='stx-ob-empty'>Trend hesaplanıyor…</div></div>",
+      onToggle: function (open) { if (open) { fetchFunding(false); trRender(); trCompute(true); } }
+    });
+    setInterval(function () {
+      if (!trUi.isOpen()) return;
+      var key = getSymbol() + "|" + getActiveTf();
+      if (key !== trLastKey) { trLastKey = key; trResult = null; trRender(); trCompute(true); }
+    }, 1000);
+    setInterval(function () { if (trUi.isOpen()) trCompute(false); }, 30000);
+  }
+
+  // ------------------------------------------------------------------ 10. DÖNÜŞ İŞARETLERİ (bottom / top reversal markers)
+  var RV_LS = "strix_reversal_v1";
+  var rvCfg = pnLoad(RV_LS, { on: false, sens: "orta", tg: false });
+  var rvBtn = null, rvCaret = null, rvPop = null, rvCanvas = null, rvTip = null;
+  var rvMarkers = [], rvHits = [], rvKey = "", rvSeen = {}, rvPrimed = false, rvPrimedKey = "";
+  var RV_SENS = {
+    dusuk: { k: 5, need: 3, gap: 16, label: "Düşük" },
+    orta: { k: 3, need: 2, gap: 10, label: "Orta" },
+    yuksek: { k: 2, need: 2, gap: 6, label: "Yüksek" }
+  };
+  function rvSave() { pnSave(RV_LS, rvCfg); }
+  function rvParams() { return RV_SENS[rvCfg.sens] || RV_SENS.orta; }
+
+  function rvCompute() {
+    var c = getCandles();
+    if (!c) { rvMarkers = []; return; }
+    var n = pnVisibleN(c);
+    var key = getSymbol() + "|" + getActiveTf() + "|" + n + "|" + (n ? c.t[n - 1] : 0) + "|" + rvCfg.sens + "|" + (n ? c.c[n - 1] : 0);
+    if (key === rvKey) return;
+    rvKey = key;
+    if (n < 40) { rvMarkers = []; return; }
+    var d = pnSliceCandles(c, n);
+    var P = rvParams();
+    var k = P.k;
+    var rsi = pnRsi(d.c, 14);
+    var atr = pnAtr(d.h, d.l, d.c, 14);
+    var piv = pnPivots(d.h, d.l, n, k);
+    var liq = null;
+    try { liq = computeLiqSnapshot(); } catch (e) {}
+    var out = [];
+
+    function avgVol(i) {
+      var s = 0, cnt = 0;
+      for (var j = Math.max(0, i - 20); j < i; j++) { s += d.v[j]; cnt++; }
+      return cnt ? s / cnt : 0;
+    }
+    function evalBottom(pv, prev) {
+      var i = pv.i, reasons = [], cnt = 0;
+      var o = d.o[i], h = d.h[i], l = d.l[i], cl = d.c[i];
+      var rng = Math.max(1e-12, h - l);
+      // 1 RSI
+      if (prev && l < prev.p && isFinite(rsi[i]) && isFinite(rsi[prev.i]) && rsi[i] > rsi[prev.i] + 1) {
+        cnt++; reasons.push("RSI pozitif uyumsuzluk: fiyat daha düşük dip yaptı ama RSI yükseldi (" + rsi[prev.i].toFixed(1) + " → " + rsi[i].toFixed(1) + ").");
+      } else {
+        var minR = Infinity;
+        for (var q = Math.max(0, i - 3); q <= Math.min(n - 1, i + k); q++) if (isFinite(rsi[q])) minR = Math.min(minR, rsi[q]);
+        var rec = false;
+        for (var q2 = i; q2 <= Math.min(n - 1, i + k); q2++) if (isFinite(rsi[q2]) && rsi[q2] > 30) rec = true;
+        if (minR < 30 && rec) { cnt++; reasons.push("RSI aşırı satımdan (" + minR.toFixed(1) + ") 30 üstüne geri döndü."); }
+        else if (minR < 35 && rvCfg.sens === "yuksek" && rec) { cnt++; reasons.push("RSI düşük bölgeden (" + minR.toFixed(1) + ") toparlandı."); }
+      }
+      // 2 wick / engulfing
+      var lowerWick = Math.min(o, cl) - l;
+      var bullEng = i > 0 && cl > o && d.c[i - 1] < d.o[i - 1] && cl >= d.o[i - 1] && o <= d.c[i - 1];
+      var bullEng2 = i + 1 < n && d.c[i + 1] > d.o[i + 1] && cl < o && d.c[i + 1] >= o && d.o[i + 1] <= cl;
+      if (lowerWick / rng >= 0.5 && (cl - l) / rng >= 0.6) { cnt++; reasons.push("Uzun alt fitil: mum aralığının %" + Math.round(lowerWick / rng * 100) + "'i alt fitil, kapanış üst bölgede (satış reddedildi)."); }
+      else if (bullEng || bullEng2) { cnt++; reasons.push("Yutan (engulfing) yükseliş mumu."); }
+      // 3 volume / CVD
+      var av = avgVol(i);
+      var spike = av > 0 && d.v[i] >= av * 1.7;
+      var absorb = d.hasFlow && isFinite(d.delta[i]) && d.v[i] > 0 && d.delta[i] < -0.2 * d.v[i] && (cl - l) / rng >= 0.5;
+      var cvdDiv = false;
+      if (prev && d.hasFlow && l < prev.p && d.cvd[i] > d.cvd[prev.i]) cvdDiv = true;
+      if (spike) { cnt++; reasons.push("Hacim sıçraması: ortalama hacmin " + (d.v[i] / av).toFixed(1) + " katı."); }
+      else if (absorb) { cnt++; reasons.push("Emilim: mumda net satış baskısı var ama fiyat aşağıda tutunamadı, kapanış yukarıda."); }
+      else if (cvdDiv) { cnt++; reasons.push("CVD uyumsuzluğu: fiyat daha düşük dip yaparken CVD daha yüksek (gizli alım)."); }
+      // 4 sweep / liq band
+      var swept = prev && l < prev.p && cl > prev.p;
+      var liqTouch = false;
+      if (!swept && liq && liq.longZone && liq.longZone.price > 0 && i >= n - 30) {
+        var zp = liq.longZone.price, tol = Math.max(zp * 0.0025, (atr[i] || 0) * 0.5);
+        if (Math.abs(l - zp) <= tol || (l <= zp && cl >= zp)) liqTouch = true;
+      }
+      if (swept) { cnt++; reasons.push("Önceki swing dibinin (" + fmtPrice(prev.p) + ") altına sarkıp üstünde kapattı (likidite süpürme)."); }
+      else if (liqTouch) { cnt++; reasons.push("Long Liq bandına (" + fmtPrice(liq.longZone.price) + ") değdi."); }
+      return { cnt: cnt, reasons: reasons };
+    }
+    function evalTop(pv, prev) {
+      var i = pv.i, reasons = [], cnt = 0;
+      var o = d.o[i], h = d.h[i], l = d.l[i], cl = d.c[i];
+      var rng = Math.max(1e-12, h - l);
+      if (prev && h > prev.p && isFinite(rsi[i]) && isFinite(rsi[prev.i]) && rsi[i] < rsi[prev.i] - 1) {
+        cnt++; reasons.push("RSI negatif uyumsuzluk: fiyat daha yüksek tepe yaptı ama RSI düştü (" + rsi[prev.i].toFixed(1) + " → " + rsi[i].toFixed(1) + ").");
+      } else {
+        var maxR = -Infinity;
+        for (var q = Math.max(0, i - 3); q <= Math.min(n - 1, i + k); q++) if (isFinite(rsi[q])) maxR = Math.max(maxR, rsi[q]);
+        var rec = false;
+        for (var q2 = i; q2 <= Math.min(n - 1, i + k); q2++) if (isFinite(rsi[q2]) && rsi[q2] < 70) rec = true;
+        if (maxR > 70 && rec) { cnt++; reasons.push("RSI aşırı alımdan (" + maxR.toFixed(1) + ") 70 altına geri döndü."); }
+        else if (maxR > 65 && rvCfg.sens === "yuksek" && rec) { cnt++; reasons.push("RSI yüksek bölgeden (" + maxR.toFixed(1) + ") geri çekildi."); }
+      }
+      var upperWick = h - Math.max(o, cl);
+      var bearEng = i > 0 && cl < o && d.c[i - 1] > d.o[i - 1] && cl <= d.o[i - 1] && o >= d.c[i - 1];
+      var bearEng2 = i + 1 < n && d.c[i + 1] < d.o[i + 1] && cl > o && d.c[i + 1] <= o && d.o[i + 1] >= cl;
+      if (upperWick / rng >= 0.5 && (h - cl) / rng >= 0.6) { cnt++; reasons.push("Uzun üst fitil: mum aralığının %" + Math.round(upperWick / rng * 100) + "'i üst fitil, kapanış alt bölgede (alış reddedildi)."); }
+      else if (bearEng || bearEng2) { cnt++; reasons.push("Yutan (engulfing) düşüş mumu."); }
+      var av = avgVol(i);
+      var spike = av > 0 && d.v[i] >= av * 1.7;
+      var absorb = d.hasFlow && isFinite(d.delta[i]) && d.v[i] > 0 && d.delta[i] > 0.2 * d.v[i] && (h - cl) / rng >= 0.5;
+      var cvdDiv = prev && d.hasFlow && h > prev.p && d.cvd[i] < d.cvd[prev.i];
+      if (spike) { cnt++; reasons.push("Hacim sıçraması: ortalama hacmin " + (d.v[i] / av).toFixed(1) + " katı."); }
+      else if (absorb) { cnt++; reasons.push("Emilim: mumda net alış baskısı var ama fiyat yukarıda tutunamadı, kapanış aşağıda."); }
+      else if (cvdDiv) { cnt++; reasons.push("CVD uyumsuzluğu: fiyat daha yüksek tepe yaparken CVD daha düşük (gizli satış)."); }
+      var swept = prev && h > prev.p && cl < prev.p;
+      var liqTouch = false;
+      if (!swept && liq && liq.shortZone && liq.shortZone.price > 0 && i >= n - 30) {
+        var zp = liq.shortZone.price, tol = Math.max(zp * 0.0025, (atr[i] || 0) * 0.5);
+        if (Math.abs(h - zp) <= tol || (h >= zp && cl <= zp)) liqTouch = true;
+      }
+      if (swept) { cnt++; reasons.push("Önceki swing tepesinin (" + fmtPrice(prev.p) + ") üstüne çıkıp altında kapattı (likidite süpürme)."); }
+      else if (liqTouch) { cnt++; reasons.push("Short Liq bandına (" + fmtPrice(liq.shortZone.price) + ") değdi."); }
+      return { cnt: cnt, reasons: reasons };
+    }
+
+    piv.lows.forEach(function (pv, idx) {
+      var prev = idx > 0 ? piv.lows[idx - 1] : null;
+      var r = evalBottom(pv, prev);
+      if (r.cnt >= P.need) out.push({ kind: "dip", i: pv.i, conf: pv.i + k, t: d.t[pv.i], price: pv.p, reasons: r.reasons, cnt: r.cnt });
+    });
+    piv.highs.forEach(function (pv, idx) {
+      var prev = idx > 0 ? piv.highs[idx - 1] : null;
+      var r = evalTop(pv, prev);
+      if (r.cnt >= P.need) out.push({ kind: "tepe", i: pv.i, conf: pv.i + k, t: d.t[pv.i], price: pv.p, reasons: r.reasons, cnt: r.cnt });
+    });
+    out.sort(function (a, b) { return a.i - b.i; });
+    // sparsity: keep stronger marker when two are closer than gap bars
+    var kept = [];
+    out.forEach(function (m) {
+      var last = kept.length ? kept[kept.length - 1] : null;
+      if (last && m.i - last.i < P.gap) {
+        if (m.cnt > last.cnt) kept[kept.length - 1] = m;
+        return;
+      }
+      kept.push(m);
+    });
+    rvMarkers = kept;
+    rvCheckAlert(n, d);
+  }
+  function rvCheckAlert(n, d) {
+    var pk = getSymbol() + "|" + getActiveTf() + "|" + rvCfg.sens;
+    if (pk !== rvPrimedKey) { rvPrimedKey = pk; rvPrimed = false; rvSeen = {}; }
+    var fresh = rvMarkers.filter(function (m) { return m.conf >= n - 2; });
+    if (!rvPrimed) { rvMarkers.forEach(function (m) { rvSeen[m.kind + m.t] = 1; }); rvPrimed = true; return; }
+    fresh.forEach(function (m) {
+      var id = m.kind + m.t;
+      if (rvSeen[id]) return;
+      rvSeen[id] = 1;
+      if (!rvCfg.on || !isLiveMode()) return;
+      var sym = getSymbol();
+      var isDip = m.kind === "dip";
+      var title = (isDip ? "▲ DİP" : "▼ TEPE") + " DÖNÜŞ İŞARETİ · " + sym + " " + getActiveTf();
+      var sub = fmtPrice(m.price) + " · " + m.reasons[0] + " · " + nowTsiClock();
+      playAlarmChime(isDip ? "long" : "short");
+      showLiqToast(isDip ? "long" : "short", title, sub);
+      if (rvCfg.tg) {
+        sendTgAlert("🔔 StrixCharts · " + (isDip ? "DİP" : "TEPE") + " DÖNÜŞ İŞARETİ\nParite: " + sym + " (" + getActiveTf() + ")\nSeviye: " + fmtPrice(m.price) + "\nNedenler:\n- " + m.reasons.join("\n- ") + "\nSaat: " + nowTsiClock());
+      }
+    });
+  }
+  function rvRoundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function drawReversals() {
+    if (!rvCanvas) return;
+    var chartEl = document.getElementById("chart");
+    if (!chartEl) return;
+    if (!rvCfg.on) {
+      if (rvCanvas.width) { rvCanvas.getContext("2d").clearRect(0, 0, rvCanvas.width, rvCanvas.height); rvCanvas.width = 0; }
+      rvHits = [];
+      return;
+    }
+    rvCompute();
+    var o = of(), c = getCandles();
+    if (!o || !o.chart || !o.candleSeries || !c) return;
+    var sc = syncCanvas(rvCanvas, chartEl);
+    if (!sc) return;
+    var ctx = sc.ctx, w = sc.w, h = sc.h;
+    var ts = o.chart.timeScale(), series = o.candleSeries;
+    var rightEdge = w - 64;
+    rvHits = [];
+    ctx.font = "700 10.5px Inter, system-ui, -apple-system, sans-serif";
+    ctx.textBaseline = "middle";
+    rvMarkers.forEach(function (m) {
+      var x = ts.timeToCoordinate(m.t);
+      if (x == null || x < -20 || x > rightEdge) return;
+      var y = series.priceToCoordinate(m.price);
+      if (y == null) return;
+      var dip = m.kind === "dip";
+      var label = dip ? "▲ DİP" : "▼ TEPE";
+      var tw = ctx.measureText(label).width;
+      var pw = Math.ceil(tw + 12), ph = 17;
+      var px = Math.max(2, Math.min(rightEdge - pw - 2, x - pw / 2));
+      var py = dip ? y + 8 : y - ph - 8;
+      if (py < 2 || py + ph > h - 18) return;
+      ctx.save();
+      rvRoundRect(ctx, px, py, pw, ph, 4.5);
+      ctx.fillStyle = dip ? "#48d597" : "#ec5a93";
+      ctx.fill();
+      ctx.fillStyle = "#0b1118";
+      ctx.fillText(label, px + 6, py + ph / 2 + 0.5);
+      ctx.restore();
+      rvHits.push({ x: px, y: py, w: pw, h: ph, m: m });
+    });
+  }
+  function rvOnMove(ev) {
+    if (!rvCfg.on || !rvTip) return;
+    var chartEl = document.getElementById("chart");
+    if (!chartEl) return;
+    var r = chartEl.getBoundingClientRect();
+    var x = ev.clientX - r.left, y = ev.clientY - r.top;
+    var hit = null;
+    for (var i = rvHits.length - 1; i >= 0; i--) {
+      var b = rvHits[i];
+      if (x >= b.x - 3 && x <= b.x + b.w + 3 && y >= b.y - 3 && y <= b.y + b.h + 3) { hit = b.m; break; }
+    }
+    if (!hit) { rvTip.classList.add("hidden"); return; }
+    var dip = hit.kind === "dip";
+    rvTip.innerHTML = "<div class='gt-head'><span style='color:" + (dip ? "#48d597" : "#ec5a93") + ";font-weight:800'>" + (dip ? "▲ DİP dönüşü" : "▼ TEPE dönüşü") + "</span><span>" + hit.cnt + " onay</span></div>" +
+      "<div class='gt-row'>Seviye: <b>" + fmtPrice(hit.price) + "</b> · " + rvParams().k + " mum sonra onaylandı</div>" +
+      "<ul class='stx-rv-why'>" + hit.reasons.map(function (t) { return "<li>" + pnEsc(t) + "</li>"; }).join("") + "</ul>";
+    rvTip.style.left = Math.max(8, Math.min(window.innerWidth - 340, ev.clientX + 14)) + "px";
+    rvTip.style.top = Math.max(8, Math.min(window.innerHeight - 170, ev.clientY + 14)) + "px";
+    rvTip.classList.remove("hidden");
+  }
+  function renderRvPop() {
+    if (!rvPop) return;
+    rvPop.innerHTML =
+      "<div class='stx-pop-head'><b>Dönüş İşaretleri</b><button type='button' class='stx-pop-close' data-rv-close>✕</button></div>" +
+      "<div class='stx-rv-row'><span>Hassasiyet</span><span class='stx-rv-sens'>" +
+      ["dusuk", "orta", "yuksek"].map(function (s) { return "<button type='button' data-rv-sens='" + s + "' class='" + (rvCfg.sens === s ? "active" : "") + "'>" + RV_SENS[s].label + "</button>"; }).join("") +
+      "</span></div>" +
+      "<label class='stx-rv-row' style='cursor:pointer'><span>Yeni işaret gelince Telegram'a gönder</span><input type='checkbox' data-rv-tg " + (rvCfg.tg ? "checked" : "") + " /></label>" +
+      "<div class='stx-rv-note'>Onaylı swing diplerinde yeşil ▲ DİP, tepelerinde kırmızı ▼ TEPE. En az 2 onay gerekir (RSI uyumsuzluğu/toparlanma, fitil veya yutan mum, hacim/CVD, likidite süpürme). İşaretin üstüne gelince nedenler görünür.</div>" +
+      "<div class='stx-rv-note' data-rv-count></div>";
+    rvPop.querySelector("[data-rv-close]").onclick = function () { rvPop.classList.add("hidden"); };
+    rvPop.querySelectorAll("[data-rv-sens]").forEach(function (b) {
+      b.onclick = function () { rvCfg.sens = b.getAttribute("data-rv-sens"); rvSave(); rvKey = ""; renderRvPop(); placePop(rvPop, rvCaret); };
+    });
+    rvPop.querySelector("[data-rv-tg]").onchange = function (e) { rvCfg.tg = !!e.target.checked; rvSave(); };
+    var cc = rvPop.querySelector("[data-rv-count]");
+    if (cc) cc.textContent = rvCfg.on ? ("Grafikte " + rvMarkers.length + " işaret var.") : "Kapalı.";
+  }
+  function ensureReversalUi(tbFeat, chartEl) {
+    if (rvBtn) return;
+    var wrap = document.createElement("div");
+    wrap.className = "split";
+    rvBtn = document.createElement("button");
+    rvBtn.id = "reversal-toggle";
+    rvBtn.type = "button";
+    rvBtn.className = "btn stx-rv-btn" + (rvCfg.on ? " active" : "");
+    rvBtn.textContent = "Dönüş İşaretleri";
+    rvBtn.title = "Dönüş İşaretleri · onaylı dip (▲ DİP) ve tepe (▼ TEPE) dönüşleri";
+    rvCaret = document.createElement("button");
+    rvCaret.type = "button";
+    rvCaret.className = "btn caret";
+    rvCaret.innerHTML = "&#9662;";
+    rvCaret.title = "Dönüş İşaretleri ayarları";
+    wrap.appendChild(rvBtn);
+    wrap.appendChild(rvCaret);
+    tbFeat.appendChild(wrap);
+    rvPop = document.createElement("div");
+    rvPop.id = "stx-rv-pop";
+    rvPop.className = "stx-pop hidden";
+    document.body.appendChild(rvPop);
+    renderRvPop();
+    rvBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      rvCfg.on = !rvCfg.on;
+      rvSave();
+      rvBtn.classList.toggle("active", rvCfg.on);
+      rvKey = "";
+    });
+    rvCaret.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      rvPop.classList.toggle("hidden");
+      if (!rvPop.classList.contains("hidden")) { renderRvPop(); placePop(rvPop, rvCaret); }
+    });
+    document.addEventListener("click", function (ev) {
+      if (rvPop && !rvPop.classList.contains("hidden") && !rvPop.contains(ev.target) && ev.target !== rvCaret) rvPop.classList.add("hidden");
+    });
+    rvCanvas = document.createElement("canvas");
+    rvCanvas.id = "stx-rv-canvas";
+    rvCanvas.className = "stx-canvas";
+    chartEl.appendChild(rvCanvas);
+    rvTip = document.createElement("div");
+    rvTip.id = "stx-rv-tip";
+    rvTip.className = "stx-rv-tip hidden";
+    document.body.appendChild(rvTip);
+    chartEl.addEventListener("mousemove", rvOnMove);
+    chartEl.addEventListener("mouseleave", function () { if (rvTip) rvTip.classList.add("hidden"); });
+  }
+
+  var pnLastSym = "";
+  function ensurePanels() {
+    var tbFeat = document.querySelector(".tb-features") || document.querySelector("header.toolbar");
+    var chartEl = document.getElementById("chart");
+    if (!tbFeat || !chartEl) return false;
+    ensureOrderBookPanel(tbFeat);
+    ensureZonesPanel(tbFeat, chartEl);
+    ensureTrendPanel(tbFeat);
+    ensureReversalUi(tbFeat, chartEl);
+    pnLastSym = getSymbol();
+    return true;
+  }
+  function panelsTick() {
+    if (!obUi) { if (!ensurePanels()) return; }
+    var s = getSymbol();
+    if (s !== pnLastSym) {
+      pnLastSym = s;
+      obOnSymbol();
+      if (znUi) { znUi.setSym(); znResetForm(); znRenderList(true); }
+      if (trUi) trUi.setSym();
+      rvKey = "";
+    }
+    if (znUi) znRenderList(false);
+  }
+
   function boot() {
     ensureUi();
     ensureSymbolOptions();
     ensureTopbarToggle();
+    ensurePanels();
     lastWatchedSym = getSymbol();
     fetchFunding(true);
     if (liqCfg.on) { fetchOi(true); if (liqCfg.showLive) connectMultiExchangeWs(lastWatchedSym); }
@@ -2219,6 +3641,7 @@
       updateFrPill();
       ensureSymbolOptions();
       checkSymbolSwitch();
+      panelsTick();
     }, 1000);
     setInterval(function () {
       fetchFunding(false);
@@ -2235,6 +3658,10 @@
       liqHeatmap: function () { return { on: liqCfg.on, exchanges: connectedExCount(), liveEvents: liveEventsCount, oi: oiData, zones: liqLastZones, alarm: { inApp: liqCfg.alarmInApp, tg: liqCfg.alarmTg, tolPct: liqCfg.alarmTolPct, cooldownMin: liqCfg.alarmCooldownMin } }; },
       smartSignal: function () { return ssData; },
       asistan: function () { return computeAsistanAnalysis(); },
+      orderBook: function () { return { open: !!(obUi && obUi.isOpen()), status: obStatus, updates: obUpdates, symbol: obSym, connected: !!(obWs && obWs.readyState === 1) }; },
+      zones: function () { return znFor(getSymbol()); },
+      trend: function () { return trResult; },
+      reversals: function () { rvCompute(); return { on: rvCfg.on, sens: rvCfg.sens, markers: rvMarkers }; },
       testLiqAlarm: function () {
         var snap = computeLiqSnapshot();
         var curP = (snap && snap.curPrice) || liqLastZones.curPrice || 0;
