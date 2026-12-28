@@ -362,6 +362,13 @@
       kept = kept.slice(0, maxWalls);
       kept.sort(function (a, b) { return a.t0 - b.t0; });
     }
+    // Re-rank star walls on the final kept set (~38% gold mega-walls, ~62% green/pink normal walls)
+    var finalUsd = kept.map(function (x) { return x.usd; }).sort(function (a, b) { return a - b; });
+    var starCut = finalUsd.length ? finalUsd[Math.floor(finalUsd.length * 0.62)] : 0;
+    for (var fi = 0; fi < kept.length; fi++) {
+      var fw = kept[fi];
+      fw.star = (fw.usd >= starCut && fw.usd > 0) || (fw.stallCount >= 3 && fw.usd >= starCut * 0.7);
+    }
 
     signals = kept;
     updatePopMeta();

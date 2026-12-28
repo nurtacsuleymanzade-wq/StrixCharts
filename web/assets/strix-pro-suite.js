@@ -861,8 +861,13 @@
       ctx.restore();
 
       var ly = y;
-      for (var u = 0; u < usedY.length; u++) {
-        if (Math.abs(usedY[u] - ly) < 15) ly += 15;
+      for (var tries = 0; tries < 6; tries++) {
+        var hitY = false;
+        for (var u = 0; u < usedY.length; u++) {
+          if (Math.abs(usedY[u] - ly) < 19) { hitY = true; break; }
+        }
+        if (!hitY) break;
+        ly += 19;
       }
       usedY.push(ly);
       var txt = ln.lbl + " " + fmtPrice(ln.p);
