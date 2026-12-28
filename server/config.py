@@ -38,6 +38,31 @@ SYMBOLS = {
     "BTCUSDT": {"tick": 0.1, "precision": 1, "source": "binance", "point_value": 1},
     "ETHUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
     "SOLUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    # Gold, silver and oil: active Binance USDT-M perpetual contracts (verified 2026-12-28)
+    "PAXGUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "XAUUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "XAUTUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "XAGUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "CLUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "BZUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    # Liquid crypto perpetuals
+    "XRPUSDT": {"tick": 0.0001, "precision": 4, "source": "binance", "point_value": 1},
+    "BNBUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "DOGEUSDT": {"tick": 0.00001, "precision": 5, "source": "binance", "point_value": 1},
+    "HYPEUSDT": {"tick": 0.001, "precision": 3, "source": "binance", "point_value": 1},
+    "ADAUSDT": {"tick": 0.0001, "precision": 4, "source": "binance", "point_value": 1},
+    "SUIUSDT": {"tick": 0.0001, "precision": 4, "source": "binance", "point_value": 1},
+    "LINKUSDT": {"tick": 0.001, "precision": 3, "source": "binance", "point_value": 1},
+    "LTCUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "AVAXUSDT": {"tick": 0.001, "precision": 3, "source": "binance", "point_value": 1},
+    "NEARUSDT": {"tick": 0.001, "precision": 3, "source": "binance", "point_value": 1},
+    "TAOUSDT": {"tick": 0.01, "precision": 2, "source": "binance", "point_value": 1},
+    "1000PEPEUSDT": {"tick": 0.0000001, "precision": 7, "source": "binance", "point_value": 1},
+    "TRXUSDT": {"tick": 0.00001, "precision": 5, "source": "binance", "point_value": 1},
+    "DOTUSDT": {"tick": 0.0001, "precision": 4, "source": "binance", "point_value": 1},
+    "ENAUSDT": {"tick": 0.00001, "precision": 5, "source": "binance", "point_value": 1},
+    "WLDUSDT": {"tick": 0.0001, "precision": 4, "source": "binance", "point_value": 1},
+    "UNIUSDT": {"tick": 0.001, "precision": 3, "source": "binance", "point_value": 1},
 }
 # Symbols from trade files on your own disk are added to this at start and by the app's "Local data" dialog
 # (source "local", see local.py). point_value = money per 1.00 of price for one contract / coin.

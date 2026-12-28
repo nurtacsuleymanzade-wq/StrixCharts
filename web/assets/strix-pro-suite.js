@@ -292,7 +292,7 @@
       var r = await marketFetch("/api/market/funding?symbol=" + encodeURIComponent(sym));
       if (!r.ok) throw new Error("HTTP " + r.status);
       var d = await r.json();
-      if (d && d.symbol === sym) {
+      if (d && d.symbol === sym && getSymbol() === sym) {
         frData = d;
         updateFrPill();
         if (frPop && !frPop.classList.contains("hidden")) renderFrPop();
@@ -735,10 +735,11 @@
   var wsReconnectTimers = {};
   var wsRetryCount = {};
   var wsGeneration = 0;
+  var wsUnavailable = {}; // name -> true when this exchange does not carry the current symbol (no reconnect loop)
 
   function connectedExCount() {
     var n = 0;
-    for (var k in wsConnected) if (wsConnected[k]) n++;
+    for (var k in wsConnected) if (wsConnected[k] && !wsUnavailable[k]) n++;
     return n;
   }
 
@@ -760,6 +761,7 @@
     wsRetryCount = {};
     wsSockets = {};
     wsConnected = {};
+    wsUnavailable = {};
   }
 
   function recordLiq(price, usd, side) {
@@ -776,6 +778,24 @@
     liveTotalUsd += usd;
     updateLiqPopMeta();
   }
+
+  // Other exchanges name some Binance contracts differently (Binance 1000PEPEUSDT = PEPE on OKX / Gate).
+  var OKX_BASE_ALIAS = { "1000PEPE": "PEPE" };
+  var GATE_BASE_ALIAS = { "1000PEPE": "PEPE" };
+  // Binance USDT-M symbols that the other exchanges do not list (checked 2026-12-28): skip them instead of subscribing.
+  var OKX_NOT_LISTED = { PAXGUSDT: 1, XAUTUSDT: 1 };
+  // Deribit perpetual instrument per Binance symbol (only inverse BTC/ETH and the USDC linear perps exist).
+  var DERIBIT_INSTRUMENT = {
+    BTCUSDT: "BTC-PERPETUAL", ETHUSDT: "ETH-PERPETUAL", SOLUSDT: "SOL_USDC-PERPETUAL",
+    XRPUSDT: "XRP_USDC-PERPETUAL", BNBUSDT: "BNB_USDC-PERPETUAL", DOGEUSDT: "DOGE_USDC-PERPETUAL",
+    HYPEUSDT: "HYPE_USDC-PERPETUAL", ADAUSDT: "ADA_USDC-PERPETUAL", SUIUSDT: "SUI_USDC-PERPETUAL",
+    LINKUSDT: "LINK_USDC-PERPETUAL", LTCUSDT: "LTC_USDC-PERPETUAL", AVAXUSDT: "AVAX_USDC-PERPETUAL",
+    NEARUSDT: "NEAR_USDC-PERPETUAL", TAOUSDT: "TAO_USDC-PERPETUAL", "1000PEPEUSDT": "1000PEPE_USDC-PERPETUAL",
+    TRXUSDT: "TRX_USDC-PERPETUAL", DOTUSDT: "DOT_USDC-PERPETUAL", ENAUSDT: "ENA_USDC-PERPETUAL",
+    WLDUSDT: "WLD_USDC-PERPETUAL", UNIUSDT: "UNI_USDC-PERPETUAL",
+    PAXGUSDT: "PAXG_USDC-PERPETUAL", XAUUSDT: "GOLD_USDC-PERPETUAL", XAUTUSDT: "GOLD_USDC-PERPETUAL",
+    XAGUSDT: "SILVER_USDC-PERPETUAL", CLUSDT: "WTIOIL_USDC-PERPETUAL", BZUSDT: "BRENTOIL_USDC-PERPETUAL"
+  };
 
   function connectMultiExchangeWs(sym) {
     closeAllLiqWs();
@@ -812,6 +832,13 @@
           if (raw === "pong" || raw === "ping") return;
           try {
             var d = JSON.parse(raw);
+            if (opts.isRejected && opts.isRejected(d)) {
+              wsUnavailable[name] = true;
+              wsConnected[name] = false;
+              updateLiqPopMeta();
+              try { ws.close(); } catch (e) {}
+              return;
+            }
             if (opts.onRawJson && opts.onRawJson(d, ws)) return;
             if (opts.onMsg) opts.onMsg(d, ws);
           } catch (e) {}
@@ -822,6 +849,7 @@
           if (gen !== wsGeneration) return;
           wsConnected[name] = false;
           updateLiqPopMeta();
+          if (wsUnavailable[name]) return; // exchange rejected this symbol: do not reconnect
           if (liqCfg.on && liqCfg.showLive) {
             var tries = (wsRetryCount[name] || 0) + 1;
             wsRetryCount[name] = tries;
@@ -849,6 +877,7 @@
       },
       pingMs: 20000,
       pingPayload: function () { return JSON.stringify({ op: "ping" }); },
+      isRejected: function (d) { return !!(d && d.op === "subscribe" && d.success === false); },
       onMsg: function (d) {
         if (d && d.op === "pong") return;
         var arr = d && d.data;
@@ -862,8 +891,8 @@
     });
 
     // 3. OKX SWAP liquidation-orders — requires plain-text "ping" every 20s
-    var okxInst = base + "-USDT-SWAP";
-    openWs("OKX", "wss://ws.okx.com/ws/v5/public", {
+    var okxInst = (OKX_BASE_ALIAS[base] || base) + "-USDT-SWAP";
+    if (!OKX_NOT_LISTED[sym]) openWs("OKX", "wss://ws.okx.com/ws/v5/public", {
       onOpen: function (ws) {
         ws.send(JSON.stringify({ op: "subscribe", args: [{ channel: "liquidation-orders", instType: "SWAP" }] }));
       },
@@ -884,33 +913,40 @@
     });
 
     // 4. Gate.io USDT Futures liquidates — requires futures.ping every 20s
-    var gateContract = base + "_USDT";
+    var gateContract = (GATE_BASE_ALIAS[base] || base) + "_USDT";
     openWs("Gate", "wss://fx-ws.gateio.ws/v4/ws/usdt", {
       onOpen: function (ws) {
-        ws.send(JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: "futures.liquidates", event: "subscribe", payload: [gateContract] }));
+        // futures.public_liquidates is the public channel; futures.liquidates now requires authentication
+        ws.send(JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: "futures.public_liquidates", event: "subscribe", payload: [gateContract] }));
       },
       pingMs: 20000,
       pingPayload: function () { return JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: "futures.ping" }); },
+      isRejected: function (d) {
+        return !!(d && d.channel === "futures.public_liquidates" && d.event === "subscribe" && (d.error || (d.result && d.result.status === "fail")));
+      },
       onMsg: function (d) {
         if (d && d.channel === "futures.pong") return;
-        if (d && d.channel === "futures.liquidates" && d.event === "update" && d.result) {
+        if (d && d.channel === "futures.public_liquidates" && d.event === "update" && d.result) {
           var items = Array.isArray(d.result) ? d.result : [d.result];
           for (var i = 0; i < items.length; i++) {
             var r = items[i];
-            var p = parseFloat(r.fill_price || r.order_price), sz = Math.abs(parseFloat(r.size || 0));
-            recordLiq(p, p * sz * 0.001, (r.size || 0) < 0 ? "long" : "short");
+            if (r.contract && r.contract !== gateContract) continue;
+            var p = parseFloat(r.price || r.fill_price || r.order_price), sz = Math.abs(parseFloat(r.size || 0));
+            recordLiq(p, p * sz * 0.001, parseFloat(r.size || 0) < 0 ? "long" : "short");
           }
         }
       }
     });
 
     // 5. Deribit Perpetual (BTC / ETH / SOL) — 30s heartbeat + test_request response + 25s public/test
-    if (base === "BTC" || base === "ETH" || base === "SOL") {
+    var deribitInst = DERIBIT_INSTRUMENT[sym];
+    if (deribitInst) {
       openWs("Deribit", "wss://www.deribit.com/ws/api/v2", {
         onOpen: function (ws) {
           ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "public/set_heartbeat", params: { interval: 30 } }));
-          ws.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "public/subscribe", params: { channels: ["trades." + base + "-PERPETUAL.100ms"] } }));
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "public/subscribe", params: { channels: ["trades." + deribitInst + ".100ms"] } }));
         },
+        isRejected: function (d) { return !!(d && d.id === 2 && (d.error || (Array.isArray(d.result) && d.result.length === 0))); },
         pingMs: 25000,
         pingPayload: function () { return JSON.stringify({ jsonrpc: "2.0", id: 99, method: "public/test", params: {} }); },
         onRawJson: function (d, ws) {
@@ -951,7 +987,7 @@
       var r = await marketFetch("/api/market/oi?symbol=" + encodeURIComponent(sym) + "&period=15m");
       if (!r.ok) return;
       var d = await r.json();
-      if (d && d.symbol === sym) { oiData = d; updateLiqPopMeta(); if (apOpen) renderApCard(); }
+      if (d && d.symbol === sym && getSymbol() === sym) { oiData = d; updateLiqPopMeta(); if (apOpen) renderApCard(); }
     } catch (e) {}
   }
 
@@ -1349,7 +1385,9 @@
     try {
       var r = await marketFetch("/api/market/smart-signal?symbol=" + encodeURIComponent(sym));
       if (r.ok) {
-        ssData = await r.json();
+        var sd = await r.json();
+        if (getSymbol() !== sym) return; // a newer symbol was chosen while this request was in flight
+        ssData = sd;
         renderSsCard();
         return;
       }
@@ -1359,7 +1397,7 @@
       var r2 = await fetch("https://www.binance.com/bapi/futures/v1/public/future/smart-money/signal/overview?symbol=" + encodeURIComponent(sym));
       if (r2.ok) {
         var j = await r2.json();
-        if (j && j.success && j.data) {
+        if (j && j.success && j.data && getSymbol() === sym) {
           ssData = { symbol: sym, source: "binance_smart_signal", overview: j.data, topPosition: null, topAccount: null, takerRatio: null };
           renderSsCard();
         }
@@ -2098,6 +2136,8 @@
     var sym = getSymbol();
     if (sym !== lastWatchedSym) {
       lastWatchedSym = sym;
+      if (frData && frData.symbol !== sym) { frData = null; updateFrPill(); }
+      if (ssData && ssData.symbol !== sym) { ssData = null; renderSsCard(); }
       fetchFunding(true);
       if (liqCfg.on || apOpen) fetchOi(true);
       if (ssCfg.on || apOpen) fetchSmartSignal(true);
@@ -2112,8 +2152,60 @@
     requestAnimationFrame(loop);
   }
 
+  // Verified active Binance USDT-M perpetual contracts (exchangeInfo + OI + funding + ratios + trades, 2026-12-28).
+  // Option values stay the exact Binance symbol; only the visible label gets a friendly name.
+  var CURATED_SYMBOLS = [
+    ["BTCUSDT", ""], ["ETHUSDT", ""], ["SOLUSDT", ""],
+    ["PAXGUSDT", "Altın PAXG"], ["XAUUSDT", "Altın"], ["XAUTUSDT", "Altın XAUT"],
+    ["XAGUSDT", "Gümüş"], ["CLUSDT", "Petrol WTI"], ["BZUSDT", "Petrol Brent"],
+    ["XRPUSDT", ""], ["BNBUSDT", ""], ["DOGEUSDT", ""], ["HYPEUSDT", ""], ["ADAUSDT", ""],
+    ["SUIUSDT", ""], ["LINKUSDT", ""], ["LTCUSDT", ""], ["AVAXUSDT", ""], ["NEARUSDT", ""],
+    ["TAOUSDT", ""], ["1000PEPEUSDT", ""], ["TRXUSDT", ""], ["DOTUSDT", ""], ["ENAUSDT", ""],
+    ["WLDUSDT", ""], ["UNIUSDT", ""]
+  ];
+  var curatedSet = {};
+  CURATED_SYMBOLS.forEach(function (x) { curatedSet[x[0]] = 1; });
+
+  function ensureSymbolOptions() {
+    var sel = document.getElementById("symbol");
+    if (!sel || !sel.options.length) return; // wait until the app filled the list from /api/symbols
+    var localGroup = null, existing = {}, missing = false;
+    for (var i = 0; i < sel.children.length; i++) {
+      if (sel.children[i].tagName === "OPTGROUP") localGroup = sel.children[i];
+    }
+    for (var j = 0; j < sel.options.length; j++) existing[sel.options[j].value] = sel.options[j];
+    for (var k = 0; k < CURATED_SYMBOLS.length; k++) if (!existing[CURATED_SYMBOLS[k][0]]) missing = true;
+    var labelsWrong = false;
+    CURATED_SYMBOLS.forEach(function (x) {
+      var o = existing[x[0]];
+      if (o && x[1] && o.textContent !== x[0] + " (" + x[1] + ")") labelsWrong = true;
+    });
+    if (!missing && !labelsWrong && sel.getAttribute("data-stx-pairs") === "1") return;
+    var was = sel.value;
+    var extras = [];
+    for (var m = 0; m < sel.options.length; m++) {
+      var op = sel.options[m];
+      if (!curatedSet[op.value] && !(op.parentNode && op.parentNode.tagName === "OPTGROUP")) extras.push(op.value);
+    }
+    var localNodes = localGroup ? Array.prototype.slice.call(localGroup.children) : [];
+    sel.replaceChildren();
+    CURATED_SYMBOLS.forEach(function (x) {
+      sel.add(new Option(x[1] ? x[0] + " (" + x[1] + ")" : x[0], x[0]));
+    });
+    extras.forEach(function (v) { sel.add(new Option(v, v)); });
+    if (localGroup) {
+      var g = document.createElement("optgroup");
+      g.label = localGroup.label || "Local data";
+      localNodes.forEach(function (n) { if (!curatedSet[n.value]) g.appendChild(n); });
+      if (g.children.length) sel.appendChild(g);
+    }
+    if (was) sel.value = was;
+    sel.setAttribute("data-stx-pairs", "1");
+  }
+
   function boot() {
     ensureUi();
+    ensureSymbolOptions();
     ensureTopbarToggle();
     lastWatchedSym = getSymbol();
     fetchFunding(true);
@@ -2125,6 +2217,7 @@
 
     setInterval(function () {
       updateFrPill();
+      ensureSymbolOptions();
       checkSymbolSwitch();
     }, 1000);
     setInterval(function () {
