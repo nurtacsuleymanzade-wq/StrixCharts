@@ -1,0 +1,122 @@
+/* StrixCharts Pro Suite: Kill Zone, Multi-Exchange Liq Heatmap, Live Funding Rate, Binance Smart Signal */
+
+/* Funding Rate Pill (always visible in toolbar) */
+.stx-fr-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 9px; border-radius: 6px;
+  background: #141a26; border: 1px solid #2a3447;
+  color: #cbd5e1; font-size: 11.5px; font-weight: 600;
+  font-variant-numeric: tabular-nums; cursor: pointer;
+  white-space: nowrap; transition: border-color .15s, background .15s;
+}
+.stx-fr-pill:hover { border-color: #475569; background: #1a2232; }
+.stx-fr-pill.fr-neg { color: #34d399; border-color: rgba(52,211,153,.38); background: rgba(16,185,129,.10); }
+.stx-fr-pill.fr-high { color: #fb7185; border-color: rgba(251,113,133,.42); background: rgba(244,63,94,.11); }
+.stx-fr-pill.fr-warm { color: #fbbf24; border-color: rgba(251,191,36,.38); background: rgba(245,158,11,.10); }
+.stx-fr-pill .fr-sep { opacity: .45; }
+.stx-fr-pill .fr-cd { opacity: .82; font-weight: 500; font-size: 11px; }
+
+/* Feature toolbar accents */
+.stx-kz-btn.active { background: #1e3a5f !important; border-color: #38bdf8 !important; color: #e0f2fe !important; }
+.stx-liq-btn.active { background: #3b1d4a !important; border-color: #c084fc !important; color: #f3e8ff !important; }
+.stx-ss-btn.active { background: #14392c !important; border-color: #34d399 !important; color: #d1fae5 !important; }
+
+/* Shared compact popovers */
+.stx-pop {
+  position: fixed; z-index: 93; background: #121722; border: 1px solid #2e394c;
+  border-radius: 8px; padding: 10px 12px; color: #e2e8f0; font-size: 11.5px;
+  display: flex; flex-direction: column; gap: 8px; min-width: 265px; max-width: 340px;
+  box-shadow: 0 12px 30px rgba(0,0,0,.62);
+}
+.stx-pop.hidden, .stx-canvas.hidden, .stx-ss-card.hidden { display: none !important; }
+.stx-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; font-size: 12px; }
+.stx-pop-close { background: transparent; border: 1px solid #2e394c; color: #94a3b8; border-radius: 4px; padding: 1px 6px; cursor: pointer; font-size: 11px; }
+.stx-pop-close:hover { color: #f8fafc; border-color: #475569; }
+.stx-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stx-muted { color: #94a3b8; font-size: 10.5px; }
+.stx-seg { display: inline-flex; border: 1px solid #2e394c; border-radius: 5px; overflow: hidden; }
+.stx-seg button { background: #182030; border: 0; color: #94a3b8; padding: 3px 8px; font-size: 11px; cursor: pointer; }
+.stx-seg button.active { background: #2563eb; color: #fff; font-weight: 600; }
+
+/* Kill Zone editor rows */
+.stx-kz-item {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 6px 7px; border-radius: 6px; background: #181f2e; border: 1px solid #242e42;
+}
+.stx-kz-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.stx-kz-top label { display: flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.stx-kz-times { display: flex; align-items: center; gap: 5px; }
+.stx-kz-times input[type="time"] {
+  background: #0f141e; border: 1px solid #303c52; color: #f1f5f9;
+  border-radius: 4px; padding: 2px 5px; font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.stx-kz-top input[type="color"] { width: 22px; height: 18px; border: 0; background: transparent; cursor: pointer; padding: 0; }
+.stx-kz-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid #242e42; padding-top: 6px; }
+
+/* Funding Rate history bars */
+.stx-fr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; font-size: 11px; }
+.stx-fr-grid div { display: flex; justify-content: space-between; gap: 6px; }
+.stx-fr-grid b { color: #f8fafc; font-variant-numeric: tabular-nums; }
+.stx-fr-hist { display: flex; flex-direction: column; gap: 3px; border-top: 1px solid #242e42; padding-top: 6px; max-height: 150px; overflow-y: auto; }
+.stx-fr-hrow { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; font-variant-numeric: tabular-nums; color: #cbd5e1; }
+
+/* Liq Heatmap popover */
+.stx-liq-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 600;
+  background: rgba(16,185,129,.14); color: #6ee7b7; border: 1px solid rgba(52,211,153,.3);
+}
+.stx-liq-dot { width: 6px; height: 6px; border-radius: 50%; background: #34d399; }
+.stx-liq-scale {
+  height: 7px; border-radius: 4px;
+  background: linear-gradient(90deg, #0b1e3d, #0ea5e9, #facc15, #f97316, #ec4899);
+}
+
+/* Smart Signal floating draggable mini-card */
+.stx-ss-card {
+  position: fixed; left: 14px; top: 60px; z-index: 88;
+  width: 266px; background: rgba(15, 20, 31, 0.94);
+  border: 1px solid #2e3b50; border-radius: 9px; color: #e2e8f0;
+  font-size: 11.5px; box-shadow: 0 12px 30px rgba(0,0,0,.58);
+  backdrop-filter: blur(6px); user-select: none;
+}
+.stx-ss-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 7px 10px; border-bottom: 1px solid #232d40; cursor: move;
+}
+.stx-ss-title { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 12px; }
+.stx-ss-sym { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: #1e293b; color: #93c5fd; font-weight: 700; }
+.stx-ss-acts { display: flex; gap: 4px; }
+.stx-ss-body { padding: 9px 10px; display: flex; flex-direction: column; gap: 7px; }
+.stx-ss-card.collapsed .stx-ss-body { display: none; }
+.stx-ss-dom {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 8px; border-radius: 6px; font-weight: 700; font-size: 11.5px;
+}
+.stx-ss-dom.long { background: rgba(16,185,129,.16); color: #34d399; border: 1px solid rgba(52,211,153,.35); }
+.stx-ss-dom.short { background: rgba(236,72,153,.16); color: #f472b6; border: 1px solid rgba(244,114,182,.35); }
+.stx-ss-bar { height: 7px; border-radius: 4px; overflow: hidden; display: flex; background: #1e293b; }
+.stx-ss-bar-l { background: #34d399; height: 100%; }
+.stx-ss-bar-s { background: #ec4899; height: 100%; }
+.stx-ss-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.stx-ss-box {
+  background: #171f2e; border: 1px solid #243045; border-radius: 6px;
+  padding: 5px 7px; display: flex; flex-direction: column; gap: 2px;
+}
+.stx-ss-box span { font-size: 10px; color: #94a3b8; }
+.stx-ss-box b { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.stx-ss-ratios {
+  display: flex; justify-content: space-between; gap: 4px; font-size: 10.5px;
+  border-top: 1px solid #232d40; padding-top: 6px; color: #cbd5e1;
+}
+.stx-ss-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  border-top: 1px solid #232d40; padding-top: 6px; font-size: 10.5px;
+}
+.stx-ss-src { font-size: 9.5px; color: #64748b; }
+
+/* Canvases */
+.stx-canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+#stx-kz-canvas { z-index: 3; }
+#stx-liq-canvas { z-index: 4; }
+#stx-ss-canvas { z-index: 5; }

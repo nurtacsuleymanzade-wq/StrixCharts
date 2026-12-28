@@ -1,0 +1,35 @@
+/* grok+ v6: Wick-Tip Wall-Collision Absorption (matches screenshot visual grammar) */
+.grokplus-btn { border-color: #c9a227 !important; color: #f6d56b !important; font-weight: 700; }
+.grokplus-btn.active { background: #c9a227 !important; color: #1a1404 !important; }
+.grokplus-pop {
+  position: fixed; z-index: 92; background: #131822; border: 1px solid #303a4b;
+  border-radius: 8px; padding: 10px 12px; color: #e2e8f0; font-size: 12px;
+  display: flex; flex-direction: column; gap: 7px; min-width: 245px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.58);
+}
+.grokplus-pop-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.grokplus-pop input[type="range"] { width: 112px; accent-color: #f3c948; cursor: pointer; }
+.grokplus-pop-val { font-weight: 700; color: #f3c948; min-width: 16px; text-align: right; }
+.grokplus-pop-leg {
+  font-size: 10.5px; color: #94a3b8; line-height: 1.5;
+  border-top: 1px solid #242d3d; padding-top: 6px;
+}
+.grokplus-pop-meta { font-size: 10.5px; color: #64748b; }
+.grokplus-pop.hidden, .grokplus-canvas.hidden, .grokplus-tip.hidden { display: none !important; }
+.grokplus-canvas { position: absolute; pointer-events: none; z-index: 6; }
+.grokplus-tip {
+  position: fixed; z-index: 96; pointer-events: none; max-width: 315px;
+  background: rgba(14, 18, 28, 0.96); border: 1px solid #3b475c; border-radius: 7px;
+  padding: 8px 10px; color: #e6edf7; font-size: 11.5px; line-height: 1.48;
+  box-shadow: 0 8px 24px rgba(0,0,0,.58);
+}
+.grokplus-tip .gt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; margin-bottom: 4px; }
+.grokplus-tip .gt-bull { color: #34d399; }
+.grokplus-tip .gt-bear { color: #f472b6; }
+.grokplus-tip .gt-gold { color: #f3c948; }
+.grokplus-tip .gt-badge { font-size: 10px; padding: 1px 6px; border-radius: 4px; font-weight: 600; }
+.grokplus-tip .gt-hold { background: rgba(16,185,129,.18); color: #6ee7b7; }
+.grokplus-tip .gt-brk { background: rgba(148,163,184,.18); color: #cbd5e1; }
+.grokplus-tip .gt-row { color: #cbd5e1; }
+.grokplus-tip .gt-row b { color: #f8fafc; font-weight: 600; }
+.grokplus-tip .gt-draw { color: #fbbf24; margin-top: 3px; }
