@@ -548,6 +548,115 @@
     }
   }
 
+  // --- grok+ Trapped / Absorbed Liquidity Summary for Touch Alerts ---
+  function getGrokPlusSummaryForZone(zonePrice, curPrice) {
+    var gp = window.__grokplus;
+    var refP = (isFinite(zonePrice) && zonePrice > 0) ? zonePrice : curPrice;
+    if (!gp || !Array.isArray(gp.signals) || !gp.signals.length || !isFinite(refP) || refP <= 0) {
+      return {
+        hasWall: false,
+        totalUsd: 0,
+        count: 0,
+        tgLine: "grok+ Sıkışma/Emilim: Yakın aktif duvar yok",
+        shortLine: "grok+: Yakın aktif duvar yok"
+      };
+    }
+    var near = [];
+    var allActive = [];
+    for (var i = 0; i < gp.signals.length; i++) {
+      var sg = gp.signals[i];
+      if (!sg || sg.broken) continue;
+      allActive.push(sg);
+      var distZ = Math.abs(sg.price - refP) / refP;
+      var distC = (isFinite(curPrice) && curPrice > 0) ? (Math.abs(sg.price - curPrice) / curPrice) : distZ;
+      if (Math.min(distZ, distC) <= 0.014) {
+        near.push({ sg: sg, dist: Math.min(distZ, distC) });
+      }
+    }
+    if (near.length) {
+      near.sort(function (a, b) {
+        var sa = (a.sg.star ? 1.5 : 1) * (a.sg.usd || 0);
+        var sb = (b.sg.star ? 1.5 : 1) * (b.sg.usd || 0);
+        return sb - sa;
+      });
+      var sumUsd = 0;
+      for (var j = 0; j < near.length; j++) sumUsd += (near[j].sg.usd || 0);
+      var top = near[0].sg;
+      var dirTxt = top.dir === "bull" ? "▲ Alıcı Duvarı" : "▼ Satıcı Duvarı";
+      var starTxt = top.star ? " ★" : "";
+      var cntTxt = near.length > 1 ? (" · " + near.length + " aktif duvar") : "";
+      var detail = fmtUsd(sumUsd) + " (" + dirTxt + starTxt + " @ " + fmtPrice(top.price) + cntTxt + ")";
+      return {
+        hasWall: true,
+        totalUsd: sumUsd,
+        count: near.length,
+        topWall: top,
+        tgLine: "grok+ Sıkışma/Emilim: ~" + detail,
+        shortLine: "grok+: ~" + fmtUsd(sumUsd) + " (" + dirTxt + starTxt + ")"
+      };
+    }
+    if (allActive.length) {
+      allActive.sort(function (a, b) {
+        return Math.abs(a.price - refP) - Math.abs(b.price - refP);
+      });
+      var closest = allActive[0];
+      var dPct = ((closest.price - refP) / refP) * 100;
+      var dDir = closest.dir === "bull" ? "▲ Alıcı" : "▼ Satıcı";
+      var dStar = closest.star ? " ★" : "";
+      var cTxt = fmtUsd(closest.usd || 0) + " (" + dDir + dStar + " @ " + fmtPrice(closest.price) + ", " + (dPct >= 0 ? "+" : "") + dPct.toFixed(2) + "%)";
+      return {
+        hasWall: true,
+        totalUsd: closest.usd || 0,
+        count: 1,
+        topWall: closest,
+        tgLine: "grok+ En Yakın Duvar: ~" + cTxt,
+        shortLine: "grok+: ~" + fmtUsd(closest.usd || 0) + " (" + dDir + dStar + " @ " + fmtPrice(closest.price) + ")"
+      };
+    }
+    return {
+      hasWall: false,
+      totalUsd: 0,
+      count: 0,
+      tgLine: "grok+ Sıkışma/Emilim: Yakın aktif duvar yok",
+      shortLine: "grok+: Yakın aktif duvar yok"
+    };
+  }
+
+  function syncLiqTgCheckboxes() {
+    var tgCb = document.getElementById("tg-liq-hm");
+    if (tgCb) tgCb.checked = !!liqCfg.alarmTg;
+    if (liqPop) {
+      var liqCb = liqPop.querySelector("[data-liq-al-tg]");
+      if (liqCb) liqCb.checked = !!liqCfg.alarmTg;
+    }
+  }
+
+  function ensureTgLiqCheckbox() {
+    var tgPop = document.getElementById("tg-pop");
+    if (!tgPop || document.getElementById("tg-liq-hm")) return;
+    var lbl = document.createElement("label");
+    lbl.className = "row check";
+    lbl.id = "tg-liq-row";
+    lbl.title = "Fiyat Short Liq veya Long Liq bölgesine temas ettiğinde grok+ duvar özetiyle Telegram mesajı gönder";
+    lbl.innerHTML = "<input id='tg-liq-hm' type='checkbox' /> <span>Liq Heatmap (Short / Long Liq Teması)</span>";
+    var cb = lbl.querySelector("#tg-liq-hm");
+    cb.checked = !!liqCfg.alarmTg;
+    cb.addEventListener("change", function () {
+      liqCfg.alarmTg = !!cb.checked;
+      saveLiq();
+      syncLiqTgCheckboxes();
+    });
+    var priceInp = tgPop.querySelector("#tg-price");
+    var priceRow = priceInp ? priceInp.closest("label") : null;
+    if (priceRow && priceRow.parentNode) {
+      priceRow.parentNode.insertBefore(lbl, priceRow.nextSibling);
+    } else {
+      tgPop.appendChild(lbl);
+    }
+  }
+
+  var lastBuiltTgPayload = "";
+
   async function triggerLiqAlert(dir, zone, curPrice, isTest) {
     var sym = getSymbol();
     var tf = getActiveTf();
@@ -555,22 +664,26 @@
     var tag = isShort ? "SHORT LIQ" : "LONG LIQ";
     var zPrice = zone && zone.price ? zone.price : curPrice;
     var zUsd = zone && zone.usd ? zone.usd : 0;
+    var gpSum = getGrokPlusSummaryForZone(zPrice, curPrice);
     var prefix = isTest ? "🧪 TEST · " : "🔔 ";
     var title = prefix + tag + " TEMASI · " + sym + " @ " + fmtPrice(curPrice);
-    var sub = "Küme: " + fmtPrice(zPrice) + (zUsd > 0 ? (" (~" + fmtUsd(zUsd) + ")") : "") + " · " + nowTsiClock();
+    var sub = "Küme: " + fmtPrice(zPrice) + (zUsd > 0 ? (" (~" + fmtUsd(zUsd) + ")") : "") + " · " + gpSum.shortLine + " · " + nowTsiClock();
 
     if (liqCfg.alarmInApp || isTest) {
       playAlarmChime(dir);
       showLiqToast(dir, title, sub);
     }
 
-    if (liqCfg.alarmTg || isTest) {
-      var tgText =
-        (isTest ? "🧪 StrixCharts TEST · " : "🔔 StrixCharts · ") + tag + " TEMASI\n" +
-        "Parite: " + sym + " (" + tf + ")\n" +
-        "Anlık Fiyat: " + fmtPrice(curPrice) + "\n" +
-        "Bölge: " + tag + " " + fmtPrice(zPrice) + (zUsd > 0 ? (" (~" + fmtUsd(zUsd) + ")") : "") + "\n" +
-        "Saat: " + nowTsiClock();
+    var tgText =
+      (isTest ? "🧪 StrixCharts TEST · " : "🔔 StrixCharts · ") + tag + " TEMASI\n" +
+      "Parite: " + sym + " (" + tf + ")\n" +
+      "Anlık Fiyat: " + fmtPrice(curPrice) + "\n" +
+      "Bölge: " + tag + " " + fmtPrice(zPrice) + (zUsd > 0 ? (" (~" + fmtUsd(zUsd) + ")") : "") + "\n" +
+      gpSum.tgLine + "\n" +
+      "Saat: " + nowTsiClock();
+    lastBuiltTgPayload = tgText;
+
+    if (liqCfg.alarmTg) {
       var res = await sendTgAlert(tgText);
       if (res.ok) {
         setLiqAlarmStatus("✓ " + (isTest ? "Test" : tag) + " alarmı + Telegram gönderildi (" + nowTsiClock().slice(0, 5) + ")", "ok");
@@ -578,13 +691,16 @@
           liqToastEl.querySelector("[data-t-sub]").textContent = sub + " · Telegram ✓";
         }
       } else if (res.missing) {
-        setLiqAlarmStatus("Ekran/ses alarmı çalıştı. Telegram için üstteki 'TG Mesaj' ayarından Bot Token ve Chat ID girin.", "warn");
+        setLiqAlarmStatus("Ekran/ses alarmı çalıştı. Telegram için 'TG Mesaj' ayarından Bot Token ve Chat ID girin.", "warn");
       } else {
         setLiqAlarmStatus("Ekran alarmı çalıştı, Telegram hatası: " + res.error, "err");
       }
+    } else if (isTest) {
+      setLiqAlarmStatus("Ekran/ses testi çalıştı. Telegram kapalı — açmak için TG Mesaj → Liq Heatmap tikini işaretleyin.", "warn");
     } else {
       setLiqAlarmStatus("✓ Ekran/ses alarmı tetiklendi (" + nowTsiClock().slice(0, 5) + ")", "ok");
     }
+    return { title: title, sub: sub, tgText: tgText, grokPlus: gpSum };
   }
 
   function checkLiqTouchAlarm(curPrice, lastHigh, lastLow, shortZone, longZone) {
@@ -615,6 +731,11 @@
     }
   }
 
+  var wsPingTimers = {};
+  var wsReconnectTimers = {};
+  var wsRetryCount = {};
+  var wsGeneration = 0;
+
   function connectedExCount() {
     var n = 0;
     for (var k in wsConnected) if (wsConnected[k]) n++;
@@ -622,9 +743,21 @@
   }
 
   function closeAllLiqWs() {
+    wsGeneration++;
+    for (var k in wsPingTimers) { clearInterval(wsPingTimers[k]); }
+    for (var k in wsReconnectTimers) { clearTimeout(wsReconnectTimers[k]); }
     for (var k in wsSockets) {
-      try { wsSockets[k].onclose = null; wsSockets[k].onerror = null; wsSockets[k].close(); } catch (e) {}
+      try {
+        wsSockets[k].onopen = null;
+        wsSockets[k].onmessage = null;
+        wsSockets[k].onclose = null;
+        wsSockets[k].onerror = null;
+        wsSockets[k].close();
+      } catch (e) {}
     }
+    wsPingTimers = {};
+    wsReconnectTimers = {};
+    wsRetryCount = {};
     wsSockets = {};
     wsConnected = {};
   }
@@ -647,89 +780,154 @@
   function connectMultiExchangeWs(sym) {
     closeAllLiqWs();
     if (!liqCfg.on || !liqCfg.showLive) return;
+    var gen = wsGeneration;
     var base = baseAsset(sym);
 
-    function openWs(name, url, onOpen, onMsg) {
+    function openWs(name, url, opts) {
+      if (gen !== wsGeneration || !liqCfg.on || !liqCfg.showLive) return;
+      if (wsReconnectTimers[name]) { clearTimeout(wsReconnectTimers[name]); delete wsReconnectTimers[name]; }
+      if (wsPingTimers[name]) { clearInterval(wsPingTimers[name]); delete wsPingTimers[name]; }
       try {
         var ws = new WebSocket(url);
         wsSockets[name] = ws;
         ws.onopen = function () {
+          if (gen !== wsGeneration) { try { ws.close(); } catch (e) {} return; }
           wsConnected[name] = true;
+          wsRetryCount[name] = 0;
           updateLiqPopMeta();
-          try { if (onOpen) onOpen(ws); } catch (e) {}
+          try { if (opts.onOpen) opts.onOpen(ws); } catch (e) {}
+          if (opts.pingMs && opts.pingPayload) {
+            wsPingTimers[name] = setInterval(function () {
+              if (gen !== wsGeneration || ws.readyState !== 1) return;
+              try {
+                var p = typeof opts.pingPayload === "function" ? opts.pingPayload() : opts.pingPayload;
+                ws.send(p);
+              } catch (e) {}
+            }, opts.pingMs);
+          }
         };
         ws.onmessage = function (ev) {
-          try { onMsg(JSON.parse(ev.data)); } catch (e) {}
+          if (gen !== wsGeneration) return;
+          var raw = ev.data;
+          if (raw === "pong" || raw === "ping") return;
+          try {
+            var d = JSON.parse(raw);
+            if (opts.onRawJson && opts.onRawJson(d, ws)) return;
+            if (opts.onMsg) opts.onMsg(d, ws);
+          } catch (e) {}
         };
-        ws.onerror = function () { wsConnected[name] = false; updateLiqPopMeta(); };
-        ws.onclose = function () { wsConnected[name] = false; updateLiqPopMeta(); };
+        ws.onerror = function () {};
+        ws.onclose = function () {
+          if (wsPingTimers[name]) { clearInterval(wsPingTimers[name]); delete wsPingTimers[name]; }
+          if (gen !== wsGeneration) return;
+          wsConnected[name] = false;
+          updateLiqPopMeta();
+          if (liqCfg.on && liqCfg.showLive) {
+            var tries = (wsRetryCount[name] || 0) + 1;
+            wsRetryCount[name] = tries;
+            var delay = Math.min(30000, 2000 * Math.pow(2, Math.min(4, tries - 1)));
+            wsReconnectTimers[name] = setTimeout(function () { openWs(name, url, opts); }, delay);
+          }
+        };
       } catch (e) {}
     }
 
-    // 1. Binance Futures all-market forceOrder stream (filtered by active symbol)
-    openWs("Binance", "wss://fstream.binance.com/ws/!forceOrder@arr", null, function (d) {
-      var o = d && d.o;
-      if (!o || String(o.s || "").toUpperCase() !== sym) return;
-      var p = parseFloat(o.ap || o.p), q = parseFloat(o.q);
-      recordLiq(p, p * q, o.S === "SELL" ? "long" : "short");
-    });
-
-    // 2. Bybit Linear USDT perpetual
-    openWs("Bybit", "wss://stream.bybit.com/v5/public/linear", function (ws) {
-      ws.send(JSON.stringify({ op: "subscribe", args: ["allLiquidation." + sym] }));
-    }, function (d) {
-      var arr = d && d.data;
-      if (!Array.isArray(arr)) return;
-      for (var i = 0; i < arr.length; i++) {
-        var x = arr[i];
-        var p = parseFloat(x.p), q = parseFloat(x.v);
-        recordLiq(p, p * q, x.S === "Sell" ? "long" : "short");
+    // 1. Binance Futures all-market forceOrder stream
+    openWs("Binance", "wss://fstream.binance.com/ws/!forceOrder@arr", {
+      onMsg: function (d) {
+        var o = d && d.o;
+        if (!o || String(o.s || "").toUpperCase() !== sym) return;
+        var p = parseFloat(o.ap || o.p), q = parseFloat(o.q);
+        recordLiq(p, p * q, o.S === "SELL" ? "long" : "short");
       }
     });
 
-    // 3. OKX SWAP liquidation-orders
-    var okxInst = base + "-USDT-SWAP";
-    openWs("OKX", "wss://ws.okx.com/ws/v5/public", function (ws) {
-      ws.send(JSON.stringify({ op: "subscribe", args: [{ channel: "liquidation-orders", instType: "SWAP" }] }));
-    }, function (d) {
-      var arr = d && d.data;
-      if (!Array.isArray(arr)) return;
-      for (var i = 0; i < arr.length; i++) {
-        if (arr[i].instId !== okxInst || !Array.isArray(arr[i].details)) continue;
-        for (var j = 0; j < arr[i].details.length; j++) {
-          var det = arr[i].details[j];
-          var p = parseFloat(det.bkPx), sz = parseFloat(det.sz);
-          recordLiq(p, p * sz * 0.01, det.posSide === "long" ? "long" : "short");
-        }
-      }
-    });
-
-    // 4. Gate.io USDT Futures liquidates
-    var gateContract = base + "_USDT";
-    openWs("Gate", "wss://fx-ws.gateio.ws/v4/ws/usdt", function (ws) {
-      ws.send(JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: "futures.liquidates", event: "subscribe", payload: [gateContract] }));
-    }, function (d) {
-      if (d && d.channel === "futures.liquidates" && d.event === "update" && d.result) {
-        var items = Array.isArray(d.result) ? d.result : [d.result];
-        for (var i = 0; i < items.length; i++) {
-          var r = items[i];
-          var p = parseFloat(r.fill_price || r.order_price), sz = Math.abs(parseFloat(r.size || 0));
-          recordLiq(p, p * sz * 0.001, (r.size || 0) < 0 ? "long" : "short");
-        }
-      }
-    });
-
-    // 5. Deribit Perpetual (BTC / ETH / SOL)
-    if (base === "BTC" || base === "ETH" || base === "SOL") {
-      openWs("Deribit", "wss://www.deribit.com/ws/api/v2", function (ws) {
-        ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "public/subscribe", params: { channels: ["trades." + base + "-PERPETUAL.100ms"] } }));
-      }, function (d) {
-        var arr = d && d.params && d.params.data;
+    // 2. Bybit Linear USDT perpetual — requires JSON {"op":"ping"} every 20s
+    openWs("Bybit", "wss://stream.bybit.com/v5/public/linear", {
+      onOpen: function (ws) {
+        ws.send(JSON.stringify({ op: "subscribe", args: ["allLiquidation." + sym] }));
+      },
+      pingMs: 20000,
+      pingPayload: function () { return JSON.stringify({ op: "ping" }); },
+      onMsg: function (d) {
+        if (d && d.op === "pong") return;
+        var arr = d && d.data;
         if (!Array.isArray(arr)) return;
         for (var i = 0; i < arr.length; i++) {
-          var t = arr[i];
-          if (!t.liquidation) continue;
-          recordLiq(parseFloat(t.price), parseFloat(t.amount || 0), t.direction === "sell" ? "long" : "short");
+          var x = arr[i];
+          var p = parseFloat(x.p), q = parseFloat(x.v);
+          recordLiq(p, p * q, x.S === "Sell" ? "long" : "short");
+        }
+      }
+    });
+
+    // 3. OKX SWAP liquidation-orders — requires plain-text "ping" every 20s
+    var okxInst = base + "-USDT-SWAP";
+    openWs("OKX", "wss://ws.okx.com/ws/v5/public", {
+      onOpen: function (ws) {
+        ws.send(JSON.stringify({ op: "subscribe", args: [{ channel: "liquidation-orders", instType: "SWAP" }] }));
+      },
+      pingMs: 20000,
+      pingPayload: "ping",
+      onMsg: function (d) {
+        var arr = d && d.data;
+        if (!Array.isArray(arr)) return;
+        for (var i = 0; i < arr.length; i++) {
+          if (arr[i].instId !== okxInst || !Array.isArray(arr[i].details)) continue;
+          for (var j = 0; j < arr[i].details.length; j++) {
+            var det = arr[i].details[j];
+            var p = parseFloat(det.bkPx), sz = parseFloat(det.sz);
+            recordLiq(p, p * sz * 0.01, det.posSide === "long" ? "long" : "short");
+          }
+        }
+      }
+    });
+
+    // 4. Gate.io USDT Futures liquidates — requires futures.ping every 20s
+    var gateContract = base + "_USDT";
+    openWs("Gate", "wss://fx-ws.gateio.ws/v4/ws/usdt", {
+      onOpen: function (ws) {
+        ws.send(JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: "futures.liquidates", event: "subscribe", payload: [gateContract] }));
+      },
+      pingMs: 20000,
+      pingPayload: function () { return JSON.stringify({ time: Math.floor(Date.now() / 1000), channel: "futures.ping" }); },
+      onMsg: function (d) {
+        if (d && d.channel === "futures.pong") return;
+        if (d && d.channel === "futures.liquidates" && d.event === "update" && d.result) {
+          var items = Array.isArray(d.result) ? d.result : [d.result];
+          for (var i = 0; i < items.length; i++) {
+            var r = items[i];
+            var p = parseFloat(r.fill_price || r.order_price), sz = Math.abs(parseFloat(r.size || 0));
+            recordLiq(p, p * sz * 0.001, (r.size || 0) < 0 ? "long" : "short");
+          }
+        }
+      }
+    });
+
+    // 5. Deribit Perpetual (BTC / ETH / SOL) — 30s heartbeat + test_request response + 25s public/test
+    if (base === "BTC" || base === "ETH" || base === "SOL") {
+      openWs("Deribit", "wss://www.deribit.com/ws/api/v2", {
+        onOpen: function (ws) {
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "public/set_heartbeat", params: { interval: 30 } }));
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "public/subscribe", params: { channels: ["trades." + base + "-PERPETUAL.100ms"] } }));
+        },
+        pingMs: 25000,
+        pingPayload: function () { return JSON.stringify({ jsonrpc: "2.0", id: 99, method: "public/test", params: {} }); },
+        onRawJson: function (d, ws) {
+          if (d && d.method === "heartbeat" && d.params && d.params.type === "test_request") {
+            try { ws.send(JSON.stringify({ jsonrpc: "2.0", id: 98, method: "public/test", params: {} })); } catch (e) {}
+            return true;
+          }
+          return false;
+        },
+        onMsg: function (d) {
+          var arr = d && d.params && d.params.data;
+          if (!Array.isArray(arr)) return;
+          for (var i = 0; i < arr.length; i++) {
+            var t = arr[i];
+            if (!t.liquidation) continue;
+            recordLiq(parseFloat(t.price), parseFloat(t.amount || 0), t.direction === "sell" ? "long" : "short");
+          }
         }
       });
     }
@@ -816,7 +1014,7 @@
       updateLiqPopMeta();
     };
     liqPop.querySelector("[data-liq-al-inapp]").onchange = function (e) { liqCfg.alarmInApp = !!e.target.checked; saveLiq(); };
-    liqPop.querySelector("[data-liq-al-tg]").onchange = function (e) { liqCfg.alarmTg = !!e.target.checked; saveLiq(); };
+    liqPop.querySelector("[data-liq-al-tg]").onchange = function (e) { liqCfg.alarmTg = !!e.target.checked; saveLiq(); syncLiqTgCheckboxes(); };
     liqPop.querySelector("[data-liq-tol]").onchange = function (e) {
       var v = Math.max(0.02, Math.min(2.0, Number(e.target.value) || 0.15));
       liqCfg.alarmTolPct = v; e.target.value = String(v); saveLiq();
@@ -850,14 +1048,46 @@
     return "rgba(" + r + "," + g + "," + b + "," + alpha.toFixed(3) + ")";
   }
 
-  function computeLiqPools(c, n, pTop, pBot, rows) {
+  // Fixed-tick zoom-independent liquidation pool engine (never shifts on chart zoom/pan or WS reconnects!)
+  var liqPoolCache = { key: "", pools: null };
+
+  function niceLiqStep(price) {
+    var raw = price * 0.0012;
+    if (raw >= 100) return Math.round(raw / 50) * 50;
+    if (raw >= 25) return Math.round(raw / 10) * 10;
+    if (raw >= 5) return Math.round(raw / 5) * 5;
+    if (raw >= 1) return Math.round(raw);
+    if (raw >= 0.1) return Math.round(raw * 10) / 10;
+    if (raw >= 0.01) return Math.round(raw * 100) / 100;
+    return Math.max(1e-6, raw);
+  }
+
+  function computeFixedLiqPools(c, n) {
     var curPrice = c.c[n - 1];
-    if (!isFinite(curPrice) || curPrice <= 0 || !(pTop > pBot)) return null;
+    if (!isFinite(curPrice) || curPrice <= 0) return null;
+    var sym = getSymbol();
     var oiVal = (oiData && oiData.openInterestValue > 0) ? oiData.openInterestValue : (curPrice * 50000);
+
+    var step = niceLiqStep(curPrice);
+    var halfBins = 38;
+    var centerTick = Math.round(curPrice / step) * step;
+    var pTop = centerTick + halfBins * step;
+    var pBot = Math.max(step, centerTick - halfBins * step);
+    var rows = halfBins * 2;
     var span = pTop - pBot;
+
+    var cacheKey = sym + "|" + n + "|" + c.t[n - 1] + "|" + centerTick.toFixed(4) + "|" + Math.round(oiVal / 1e6) + "|" + liveEventsCount;
+    if (liqPoolCache.key === cacheKey && liqPoolCache.pools) {
+      var cached = liqPoolCache.pools;
+      cached.curPrice = curPrice;
+      if (cached.shortZone) cached.shortZone.distPct = ((cached.shortZone.price - curPrice) / curPrice) * 100;
+      if (cached.longZone) cached.longZone.distPct = ((cached.longZone.price - curPrice) / curPrice) * 100;
+      return cached;
+    }
+
     var bins = new Float64Array(rows);
     var binPrice = new Float64Array(rows);
-    for (var r = 0; r < rows; r++) binPrice[r] = pTop - (r + 0.5) * (span / rows);
+    for (var r = 0; r < rows; r++) binPrice[r] = pTop - (r + 0.5) * step;
 
     var levs = [
       { off: 0.009, w: 0.34 },
@@ -865,7 +1095,7 @@
       { off: 0.038, w: 0.22 },
       { off: 0.095, w: 0.14 }
     ];
-    var look = Math.min(n, 160);
+    var look = Math.min(n, 180);
     var volSum = 0;
     for (var i = n - look; i < n; i++) volSum += (c.v[i] || 0);
     var volAvg = Math.max(volSum / look, 1e-9);
@@ -890,13 +1120,12 @@
       }
     }
 
-    // Blend live captured liquidations into nearby bins for sharper magnet accuracy
     var lKeys = Object.keys(liveBuckets);
     for (var li = 0; li < lKeys.length; li++) {
       var lb = liveBuckets[lKeys[li]];
       if (lb.price >= pBot && lb.price <= pTop) {
         var bI = Math.min(rows - 1, Math.max(0, Math.floor((pTop - lb.price) / span * rows)));
-        var boost = Math.min(4.0, (lb.longUsd + lb.shortUsd) / 150000);
+        var boost = Math.min(2.2, (lb.longUsd + lb.shortUsd) / 250000);
         bins[bI] += boost;
       }
     }
@@ -911,10 +1140,24 @@
 
     var hotShort = -1, hotShortV = 0, hotLong = -1, hotLongV = 0;
     for (var r = 0; r < rows; r++) {
-      if (binPrice[r] > curPrice && smooth[r] > hotShortV) { hotShortV = smooth[r]; hotShort = r; }
-      if (binPrice[r] < curPrice && smooth[r] > hotLongV) { hotLongV = smooth[r]; hotLong = r; }
+      if (binPrice[r] > curPrice * 1.0005 && smooth[r] > hotShortV) { hotShortV = smooth[r]; hotShort = r; }
+      if (binPrice[r] < curPrice * 0.9995 && smooth[r] > hotLongV) { hotLongV = smooth[r]; hotLong = r; }
     }
-    var step = span / rows;
+    if (liqLastZones.symbol === sym) {
+      if (liqLastZones.shortZone && hotShort >= 0) {
+        var prevSIdx = Math.min(rows - 1, Math.max(0, Math.floor((pTop - liqLastZones.shortZone.price) / span * rows)));
+        if (binPrice[prevSIdx] > curPrice * 1.0005 && smooth[prevSIdx] * 1.08 >= hotShortV) {
+          hotShort = prevSIdx; hotShortV = smooth[prevSIdx];
+        }
+      }
+      if (liqLastZones.longZone && hotLong >= 0) {
+        var prevLIdx = Math.min(rows - 1, Math.max(0, Math.floor((pTop - liqLastZones.longZone.price) / span * rows)));
+        if (binPrice[prevLIdx] < curPrice * 0.9995 && smooth[prevLIdx] * 1.08 >= hotLongV) {
+          hotLong = prevLIdx; hotLongV = smooth[prevLIdx];
+        }
+      }
+    }
+
     var shortZone = hotShort >= 0 && maxB > 0 ? {
       idx: hotShort,
       price: binPrice[hotShort],
@@ -934,7 +1177,9 @@
       norm: smooth[hotLong] / maxB
     } : null;
 
-    return { rows: rows, binPrice: binPrice, smooth: smooth, maxB: maxB, curPrice: curPrice, oiVal: oiVal, shortZone: shortZone, longZone: longZone };
+    var out = { rows: rows, step: step, binPrice: binPrice, smooth: smooth, maxB: maxB, curPrice: curPrice, oiVal: oiVal, shortZone: shortZone, longZone: longZone };
+    liqPoolCache = { key: cacheKey, pools: out };
+    return out;
   }
 
   function computeLiqSnapshot() {
@@ -944,16 +1189,11 @@
     var n = c.t.length;
     if (rn !== null) { while (n > 0 && c.t[n - 1] > rn) n--; }
     if (n < 10) return liqLastZones;
-    var curPrice = c.c[n - 1];
-    // If Liq Heatmap just computed zones from visible viewport, reuse them when fresh
-    if (liqLastZones.symbol === getSymbol() && Date.now() - liqLastZones.updatedAt < 2500 && (liqLastZones.shortZone || liqLastZones.longZone)) {
-      return liqLastZones;
-    }
-    var pools = computeLiqPools(c, n, curPrice * 1.032, curPrice * 0.968, 48);
+    var pools = computeFixedLiqPools(c, n);
     if (!pools) return liqLastZones;
     return {
       symbol: getSymbol(),
-      curPrice: curPrice,
+      curPrice: pools.curPrice,
       updatedAt: Date.now(),
       shortZone: pools.shortZone,
       longZone: pools.longZone
@@ -975,12 +1215,9 @@
     if (n < 10) return;
 
     var curPrice = c.c[n - 1];
-    var yTop = 14, yBot = h - 26;
-    var pTop = series.coordinateToPrice(yTop);
-    var pBot = series.coordinateToPrice(yBot);
 
-    if (liqCfg.showEst && pTop != null && pBot != null && pTop > pBot) {
-      var pools = computeLiqPools(c, n, pTop, pBot, 48);
+    if (liqCfg.showEst) {
+      var pools = computeFixedLiqPools(c, n);
       if (pools && pools.maxB > 0) {
         liqLastZones = {
           symbol: getSymbol(),
@@ -990,34 +1227,39 @@
           longZone: pools.longZone
         };
 
-        var rowH = (yBot - yTop) / pools.rows;
         var stripW = Math.min(196, Math.max(105, w * 0.165));
         for (var r = 0; r < pools.rows; r++) {
           var norm = pools.smooth[r] / pools.maxB;
           if (norm < 0.08) continue;
-          var y = yTop + r * rowH;
+          var yHi = series.priceToCoordinate(pools.binPrice[r] + pools.step * 0.5);
+          var yLo = series.priceToCoordinate(pools.binPrice[r] - pools.step * 0.5);
+          if (yHi == null || yLo == null) continue;
+          var yTopR = Math.min(yHi, yLo);
+          var rowH = Math.max(2, Math.abs(yLo - yHi));
+          if (yTopR + rowH < 12 || yTopR > h - 22) continue;
           var bw = stripW * (0.18 + 0.82 * norm);
-          // Subtle right-side depth glow + crisp multi-tier intensity bar
           ctx.fillStyle = heatColor(norm, 0.05 + norm * 0.17);
-          ctx.fillRect(rightEdge - stripW * 1.95, y, stripW * 1.95, Math.max(1.6, rowH - 0.5));
+          ctx.fillRect(rightEdge - stripW * 1.95, yTopR, stripW * 1.95, Math.max(1.6, rowH - 0.5));
           ctx.fillStyle = heatColor(norm, 0.28 + norm * 0.50);
-          ctx.fillRect(rightEdge - bw, y, bw, Math.max(1.6, rowH - 0.7));
+          ctx.fillRect(rightEdge - bw, yTopR, bw, Math.max(1.6, rowH - 0.7));
         }
 
-        // Highlight primary Short Liq & Long Liq magnet rows + upgraded labels with distance %
         var tolPct = Math.max(0.02, Math.min(2.0, Number(liqCfg.alarmTolPct) || 0.15));
         ctx.font = "700 10.5px Inter, system-ui, sans-serif";
         ctx.textBaseline = "middle";
 
         function drawMagnetZone(zone, tag, accentCol, glowCol) {
           if (!zone) return;
-          var y = yTop + (zone.idx + 0.5) * rowH;
+          var y = series.priceToCoordinate(zone.price);
+          if (y == null || y < 14 || y > h - 24) return;
+          var yHi = series.priceToCoordinate(zone.high);
+          var yLo = series.priceToCoordinate(zone.low);
+          var bandH = (yHi != null && yLo != null) ? Math.max(6, Math.abs(yLo - yHi)) : 8;
           var nearTouch = Math.abs(zone.distPct) <= tolPct;
 
-          // Subtle glowing highlight on the primary magnet row at right edge
           ctx.save();
           ctx.fillStyle = glowCol;
-          ctx.fillRect(rightEdge - stripW * 1.15, y - Math.max(3, rowH * 0.65), stripW * 1.15, Math.max(6, rowH * 1.3));
+          ctx.fillRect(rightEdge - stripW * 1.15, y - bandH * 0.55, stripW * 1.15, bandH * 1.1);
           ctx.strokeStyle = accentCol;
           ctx.lineWidth = nearTouch ? 1.8 : 1.1;
           ctx.beginPath();
@@ -1047,7 +1289,6 @@
       }
     }
 
-    // Layer B: Live Multi-Exchange Captured Liquidations
     if (liqCfg.showLive) {
       var keys = Object.keys(liveBuckets);
       var maxLive = 0;
@@ -1070,7 +1311,6 @@
       }
     }
 
-    // Compact legend pill at top-right of chart
     var alarmTag = (liqCfg.alarmInApp || liqCfg.alarmTg) ? " · 🔔 Alarm" : "";
     var leg = "OI Kümeleri + Canlı: " + connectedExCount() + " borsa" + alarmTag;
     ctx.font = "600 10px Inter, system-ui, sans-serif";
@@ -1084,7 +1324,7 @@
     ctx.fillText(leg, rightEdge - lw - 10, 17);
   }
 
-// ================================================================== 4. BINANCE SMART SIGNAL
+  // ================================================================== 4. BINANCE SMART SIGNAL
   var SS_LS = "strix.smartsignal.v1";
   var ssCfg = { on: false, collapsed: false, showLines: true };
   try {
@@ -1842,6 +2082,9 @@
       });
     }
 
+    // Inject Liq Heatmap checkbox inside TG Mesaj popover (#tg-pop)
+    ensureTgLiqCheckbox();
+
     // Outside click closes popovers
     document.addEventListener("click", function (ev) {
       if (frPop && !frPop.classList.contains("hidden") && !frPop.contains(ev.target) && ev.target !== frPill) frPop.classList.add("hidden");
@@ -1891,7 +2134,9 @@
     }, 15000);
 
     window.__strixProSuite = {
-      version: 2,
+      version: 3,
+      lastTgPayload: function () { return lastBuiltTgPayload; },
+      wsStatus: function () { return Object.assign({}, wsConnected); },
       killZone: function () { return kzCfg; },
       funding: function () { return frData; },
       liqHeatmap: function () { return { on: liqCfg.on, exchanges: connectedExCount(), liveEvents: liveEventsCount, oi: oiData, zones: liqLastZones, alarm: { inApp: liqCfg.alarmInApp, tg: liqCfg.alarmTg, tolPct: liqCfg.alarmTolPct, cooldownMin: liqCfg.alarmCooldownMin } }; },
