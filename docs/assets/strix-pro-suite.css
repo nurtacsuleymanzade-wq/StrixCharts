@@ -120,3 +120,39 @@
 #stx-kz-canvas { z-index: 3; }
 #stx-liq-canvas { z-index: 4; }
 #stx-ss-canvas { z-index: 5; }
+
+/* Collapsible top toolbar arrow tab */
+body.stx-topbar-collapsed header.toolbar {
+  display: none !important;
+}
+.stx-topbar-toggle {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 98;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 17px;
+  padding: 0;
+  border-radius: 0 0 8px 8px;
+  border: 1px solid #303c50;
+  border-top: 0;
+  background: rgba(20, 26, 38, 0.92);
+  color: #94a3b8;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0,0,0,.42);
+  backdrop-filter: blur(4px);
+  transition: color .15s, border-color .15s, background .15s, top .12s;
+}
+.stx-topbar-toggle:hover {
+  color: #38bdf8;
+  border-color: #38bdf8;
+  background: #1a2335;
+}
+body.stx-topbar-collapsed .stx-topbar-toggle {
+  top: 0 !important;
+}

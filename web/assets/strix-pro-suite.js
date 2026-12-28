@@ -24,6 +24,18 @@
     return String(base).replace(/\/+$/, "");
   }
   function apiUrl(p) { return apiBase() + p; }
+  var FALLBACK_MARKET_BASE = "https://130-61-29-131.sslip.io/strixcharts-api";
+  async function marketFetch(path) {
+    var primary = apiUrl(path);
+    try {
+      var r = await fetch(primary);
+      if (r.ok) return r;
+    } catch (e) {}
+    if (!primary.startsWith(FALLBACK_MARKET_BASE)) {
+      return fetch(FALLBACK_MARKET_BASE + path);
+    }
+    throw new Error("Market API unavailable");
+  }
   function of() { return window.orderflow || null; }
   function getCandles() { var o = of(); return o && o.candles && o.candles.t && o.candles.t.length ? o.candles : null; }
   function getSymbol() {
@@ -277,7 +289,7 @@
     frSym = sym;
     frLastFetch = now;
     try {
-      var r = await fetch(apiUrl("/api/market/funding?symbol=" + encodeURIComponent(sym)));
+      var r = await marketFetch("/api/market/funding?symbol=" + encodeURIComponent(sym));
       if (!r.ok) throw new Error("HTTP " + r.status);
       var d = await r.json();
       if (d && d.symbol === sym) {
@@ -504,7 +516,7 @@
     }
     oiLastFetch = now;
     try {
-      var r = await fetch(apiUrl("/api/market/oi?symbol=" + encodeURIComponent(sym) + "&period=15m"));
+      var r = await marketFetch("/api/market/oi?symbol=" + encodeURIComponent(sym) + "&period=15m");
       if (!r.ok) return;
       var d = await r.json();
       if (d && d.symbol === sym) { oiData = d; updateLiqPopMeta(); }
@@ -730,7 +742,7 @@
     ssSym = sym;
     ssLastFetch = now;
     try {
-      var r = await fetch(apiUrl("/api/market/smart-signal?symbol=" + encodeURIComponent(sym)));
+      var r = await marketFetch("/api/market/smart-signal?symbol=" + encodeURIComponent(sym));
       if (r.ok) {
         ssData = await r.json();
         renderSsCard();
@@ -898,6 +910,92 @@
       el.style.top = Math.max(44, Math.min(window.innerHeight - 50, ly + (ev.clientY - sy))) + "px";
     });
     window.addEventListener("mouseup", function () { dragging = false; });
+  }
+
+
+  // ================================================================== 5. COLLAPSIBLE TOPBAR ARROW
+  var TB_LS = "strix_topbar_collapsed";
+  var tbCollapsed = false;
+  try { tbCollapsed = localStorage.getItem(TB_LS) === "1"; } catch (e) {}
+  var tbToggleBtn = null;
+
+  function closeAllPopovers() {
+    document.querySelectorAll(".popover, .stx-pop, .grokplus-pop").forEach(function (el) {
+      el.classList.add("hidden");
+    });
+  }
+
+  function syncTopbarTogglePos() {
+    if (!tbToggleBtn) return;
+    if (tbCollapsed) {
+      tbToggleBtn.style.top = "0px";
+    } else {
+      var hdr = document.querySelector("header.toolbar");
+      var topPx = hdr ? Math.max(0, Math.round(hdr.getBoundingClientRect().bottom)) : 0;
+      tbToggleBtn.style.top = topPx + "px";
+    }
+  }
+
+  function triggerChartResize() {
+    function doResize() {
+      var chartEl = document.getElementById("chart");
+      var o = of();
+      if (chartEl && o && o.chart) {
+        try {
+          if (typeof o.chart.resize === "function") {
+            o.chart.resize(chartEl.clientWidth, chartEl.clientHeight);
+          } else if (typeof o.chart.applyOptions === "function") {
+            o.chart.applyOptions({ width: chartEl.clientWidth, height: chartEl.clientHeight });
+          }
+        } catch (e) {}
+      }
+      window.dispatchEvent(new Event("resize"));
+      syncTopbarTogglePos();
+    }
+    doResize();
+    requestAnimationFrame(doResize);
+    setTimeout(doResize, 80);
+  }
+
+  function applyTopbarState(collapsed, persist) {
+    tbCollapsed = !!collapsed;
+    document.body.classList.toggle("stx-topbar-collapsed", tbCollapsed);
+    if (tbToggleBtn) {
+      tbToggleBtn.textContent = tbCollapsed ? "▼" : "▲";
+      tbToggleBtn.title = tbCollapsed ? "Menüyü aç" : "Menüyü gizle";
+      tbToggleBtn.setAttribute("aria-label", tbToggleBtn.title);
+      tbToggleBtn.setAttribute("aria-expanded", tbCollapsed ? "false" : "true");
+    }
+    if (persist) {
+      try { localStorage.setItem(TB_LS, tbCollapsed ? "1" : "0"); } catch (e) {}
+    }
+    closeAllPopovers();
+    // Keep Smart Signal card cleanly inside viewport when collapsing/expanding
+    if (ssCard) {
+      var curTop = parseInt(ssCard.style.top || "", 10);
+      if (tbCollapsed && (!curTop || curTop > 100)) ssCard.style.top = "28px";
+      else if (!tbCollapsed && curTop === 28) ssCard.style.top = "142px";
+    }
+    triggerChartResize();
+  }
+
+  function ensureTopbarToggle() {
+    if (tbToggleBtn) return;
+    tbToggleBtn = document.createElement("button");
+    tbToggleBtn.id = "stx-topbar-toggle";
+    tbToggleBtn.type = "button";
+    tbToggleBtn.className = "stx-topbar-toggle";
+    tbToggleBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      applyTopbarState(!tbCollapsed, true);
+    });
+    document.body.appendChild(tbToggleBtn);
+    applyTopbarState(tbCollapsed, false);
+    window.addEventListener("resize", syncTopbarTogglePos);
+    var hdr = document.querySelector("header.toolbar");
+    if (hdr && typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(syncTopbarTogglePos).observe(hdr);
+    }
   }
 
   // ================================================================== UI BOOTSTRAP
@@ -1102,6 +1200,7 @@
 
   function boot() {
     ensureUi();
+    ensureTopbarToggle();
     lastWatchedSym = getSymbol();
     fetchFunding(true);
     if (liqCfg.on) { fetchOi(true); if (liqCfg.showLive) connectMultiExchangeWs(lastWatchedSym); }
