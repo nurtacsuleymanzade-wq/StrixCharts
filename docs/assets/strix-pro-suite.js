@@ -1713,6 +1713,14 @@
       addFactor("Kısa Vade Momentum", "Yükleniyor…", 0, 12, false, "");
     }
 
+    // 6. Deep Order Book (cautious weight 7% — 25 Dec research showed OB alone doesn't hold OOS)
+    var obFresh = obIntelState.sym === sym && obIntelState.samples >= 1 && (Date.now() - obIntelState.lastTs < 35000);
+    if (obFresh) {
+      addFactor("Order Book (ihtiyatlı)", obIntelState.valText, obIntelState.score, 7, true, obIntelState.reason);
+    } else {
+      addFactor("Order Book (ihtiyatlı)", "Derinlik bekleniyor…", 0, 7, false, "");
+    }
+
     var rawScore = totalWeight > 0 ? (weightedSum / totalWeight) : 0;
     var prob = Math.round(clamp(50 + Math.abs(rawScore) * 0.42, 50, 92));
     var upPct = rawScore >= 0 ? prob : (100 - prob);
@@ -1780,7 +1788,36 @@
       ? (fmtPrice(a.longZone.price) + " (" + a.longZone.distPct.toFixed(2) + "%)")
       : "Görünür aralıkta yok";
 
-    body.innerHTML =
+    var tabsHtml =
+      "<div class='stx-ap-tabs'>" +
+      "<button type='button' class='stx-ap-tab" + (apTab === "summary" ? " active" : "") + "' data-ap-tab='summary'>Özet</button>" +
+      "<button type='button' class='stx-ap-tab" + (apTab === "strats" ? " active" : "") + "' data-ap-tab='strats'>Stratejiler &amp; Test (" + stratList.length + ")</button>" +
+      "</div>";
+    if (apTab === "strats") {
+      body.innerHTML = tabsHtml + renderStratTabHtml();
+      body.querySelectorAll("[data-ap-tab]").forEach(function (tb) {
+        tb.addEventListener("click", function () { apTab = tb.getAttribute("data-ap-tab"); renderApCard(); });
+      });
+      bindStratEvents(body);
+      return;
+    }
+    var actHits = getActiveStrategiesNow();
+    var actHtml = "<div class='stx-ap-actstr'><div class='stx-ap-actstr-t'>Aktif Testli Stratejiler (" + actHits.length + ")</div>";
+    if (!actHits.length) {
+      actHtml += "<div class='stx-obi-muted'>Son kapanan mumda aktif strateji sinyali yok.</div>";
+    } else {
+      actHtml += actHits.map(function (h) {
+        var dirCls = h.dir > 0 ? "bull" : "bear";
+        var dirLbl = h.dir > 0 ? "LONG" : "SHORT";
+        var btTxt = h.forward
+          ? "İleri gözlem"
+          : (h.bt ? ("OOS " + (h.bt.oos.expR >= 0 ? "+" : "") + h.bt.oos.expR + "R · %" + h.bt.oos.winRate) : "Test edilmedi");
+        return "<div class='stx-ap-actstr-r'><span>" + pnEsc(h.strat.name) + "</span><b class='" + dirCls + "'>" + dirLbl + " · " + pnEsc(btTxt) + "</b></div>";
+      }).join("");
+    }
+    actHtml += "</div>";
+
+    body.innerHTML = tabsHtml +
       "<div class='stx-ap-verdict " + a.verdictClass + "'>" +
       "<div class='stx-ap-vtop'>" +
       "<span class='stx-ap-vlabel'>" + a.verdictLabel + "</span>" +
@@ -1798,7 +1835,11 @@
       "<div class='stx-ap-tbox'><span>En Yakın Short Liq (Üst Hedef)</span><b style='color:#f472b6'>" + sTxt + "</b></div>" +
       "<div class='stx-ap-tbox'><span>En Yakın Long Liq (Alt Hedef)</span><b style='color:#34d399'>" + lTxt + "</b></div>" +
       "</div>" +
+      actHtml +
       "<div class='stx-ap-foot'><span>Güncelleme: " + a.updatedAt + "</span><span>Canlı veri özeti · YTD</span></div>";
+    body.querySelectorAll("[data-ap-tab]").forEach(function (tb) {
+      tb.addEventListener("click", function () { apTab = tb.getAttribute("data-ap-tab"); renderApCard(); });
+    });
   }
 
   function setApOpen(next) {
@@ -1813,13 +1854,14 @@
       apCard.classList.toggle("hidden", !apOpen);
     }
     if (apRefreshTimer) { clearInterval(apRefreshTimer); apRefreshTimer = null; }
+    obSyncBgPolling();
     if (apOpen) {
       fetchFunding(false);
       fetchSmartSignal(false);
       fetchOi(false);
       renderApCard();
-      setTimeout(renderApCard, 1200);
-      apRefreshTimer = setInterval(renderApCard, 4000);
+      setTimeout(function () { if (apTab === "summary") renderApCard(); }, 1200);
+      apRefreshTimer = setInterval(function () { if (apTab === "summary") renderApCard(); }, 4000);
     }
   }
 
@@ -2151,6 +2193,7 @@
     drawSmartLines();
     drawManualZones();
     drawReversals();
+    drawIctPa();
     requestAnimationFrame(loop);
   }
 
@@ -2420,6 +2463,7 @@
         asks: (d.asks || []).map(function (x) { return [parseFloat(x[0]), parseFloat(x[1])]; }),
         ts: Date.now()
       };
+      obAnalyzeSnapshot(sym, obRestBook.bids, obRestBook.asks);
       var wsFresh = obWsBook && Date.now() - obWsBook.ts < 5000;
       if (!wsFresh) { obSetStatus("REST yedek"); obScheduleRender(); }
       else if (obGroupMult() > 1) obScheduleRender();
@@ -2494,7 +2538,7 @@
     var mid = (bestBid + bestAsk) / 2;
     var spread = bestAsk - bestBid;
     var spreadPct = mid > 0 ? spread / mid * 100 : 0;
-    var N = 12;
+    var N = 9;
     var aShow = asks.slice(0, N), bShow = bids.slice(0, N);
     var cum = 0;
     aShow.forEach(function (x) { cum += x.size; x.cum = cum; });
@@ -2531,7 +2575,7 @@
     obConnect(sym);
     obFetchRest(sym);
     if (obRestTimer) clearInterval(obRestTimer);
-    obRestTimer = setInterval(function () { if (obUi && obUi.isOpen()) obFetchRest(getSymbol()); }, 2000);
+    obRestTimer = setInterval(function () { if (obUi && obUi.isOpen()) obFetchRest(getSymbol()); }, 6000);
     if (obWatchTimer) clearInterval(obWatchTimer);
     obWatchTimer = setInterval(function () {
       if (!obUi || !obUi.isOpen()) return;
@@ -2570,8 +2614,9 @@
         "<div class='stx-ob-imb' data-ob-imb></div>" +
         "<div class='stx-ob-cols'><span>Fiyat</span><span>Miktar</span><span>Toplam</span></div>" +
         "<div class='stx-ob-rows' data-ob-rows><div class='stx-ob-empty'>Emir defteri verisi bekleniyor…</div></div>" +
+        "<div class='stx-obi-box' data-ob-intel><div class='stx-obi-title'>Yorum &amp; Derinlik Tespitleri</div><div class='stx-obi-muted'>Derin emir defteri (500 kademe) analiz ediliyor…</div></div>" +
         "<div class='stx-ob-foot'>Binance USDT-M vadeli · üstte satışlar (kırmızı), altta alışlar (yeşil)</div>",
-      onToggle: function (open) { if (open) obStart(); else obStop(); }
+      onToggle: function (open) { if (open) obStart(); else obStop(); obSyncBgPolling(); }
     });
     var gs = obUi.panel.querySelector("[data-ob-group]");
     gs.value = String(obGroupMult());
@@ -3844,6 +3889,1341 @@
     setInterval(function () { if (hzUi.isOpen()) hzRender(); }, 2000);
   }
 
+
+  // ================================================================== 12. DEEP ORDER BOOK INTEL & COMMENTARY + FORWARD LOG
+  var OB_FWD_LS = "strix_ob_forward_v1";
+  var obIntelState = {
+    sym: "",
+    samples: 0,
+    emaBidPct05: 50,
+    emaBidPct15: 50,
+    emaDepth05: 0,
+    emaSpreadPct: 0,
+    imbStreakSide: "",
+    imbStreakStart: 0,
+    trackedWalls: {}, // key -> { side, price, firstSeen, lastSeen, peakUsd, curUsd, samples, distPct }
+    persistentWalls: [],
+    events: [],       // { ts, clock, text, tone }
+    eventCd: {},      // key -> ts
+    summaryLines: [],
+    score: 0,         // cautious [-55, +55] for Asistan+
+    valText: "Bekleniyor",
+    reason: "",
+    lastTs: 0,
+    mid: 0
+  };
+  var obBgTimer = null;
+  var obFwdRecords = [];
+  try {
+    var _rawFwd = JSON.parse(localStorage.getItem(OB_FWD_LS) || "[]");
+    if (Array.isArray(_rawFwd)) obFwdRecords = _rawFwd.slice(-60);
+  } catch (e) {}
+  function obSaveFwd() { try { localStorage.setItem(OB_FWD_LS, JSON.stringify(obFwdRecords.slice(-60))); } catch (e) {} }
+
+  function obResetIntel(sym) {
+    obIntelState.sym = sym;
+    obIntelState.samples = 0;
+    obIntelState.emaBidPct05 = 50;
+    obIntelState.emaBidPct15 = 50;
+    obIntelState.emaDepth05 = 0;
+    obIntelState.emaSpreadPct = 0;
+    obIntelState.imbStreakSide = "";
+    obIntelState.imbStreakStart = 0;
+    obIntelState.trackedWalls = {};
+    obIntelState.persistentWalls = [];
+    obIntelState.events = [];
+    obIntelState.eventCd = {};
+    obIntelState.summaryLines = [];
+    obIntelState.score = 0;
+    obIntelState.valText = "Veri toplanıyor…";
+    obIntelState.reason = "";
+    obIntelState.lastTs = 0;
+    obIntelState.mid = 0;
+  }
+
+  function obPushEvent(key, text, tone) {
+    var now = Date.now();
+    if (obIntelState.eventCd[key] && now - obIntelState.eventCd[key] < 25000) return;
+    obIntelState.eventCd[key] = now;
+    obIntelState.events.unshift({ ts: now, clock: nowTsiClock().slice(0, 5), text: text, tone: tone || "info" });
+    if (obIntelState.events.length > 6) obIntelState.events.length = 6;
+  }
+
+  function obAnalyzeSnapshot(sym, bids, asks) {
+    if (!bids || !bids.length || !asks || !asks.length) return;
+    if (obIntelState.sym !== sym) obResetIntel(sym);
+    var now = Date.now();
+    var bestBid = bids[0][0], bestAsk = asks[0][0];
+    if (!(bestBid > 0) || !(bestAsk > 0) || bestAsk < bestBid) return;
+    var mid = (bestBid + bestAsk) / 2;
+    var spreadPct = (bestAsk - bestBid) / mid * 100;
+    obIntelState.mid = mid;
+    obIntelState.lastTs = now;
+    obIntelState.samples++;
+
+    // Aggregate deeper book within +-0.5% and +-1.5%
+    var b05 = 0, a05 = 0, b15 = 0, a15 = 0;
+    var bStep = mid * 0.0004; // 4 bps bucket for wall clustering
+    if (!(bStep > 0)) bStep = 0.01;
+    var bidBuckets = {}, askBuckets = {};
+    for (var i = 0; i < bids.length; i++) {
+      var bp = bids[i][0], bq = bids[i][1];
+      if (!(bq > 0)) continue;
+      var bd = (mid - bp) / mid;
+      var bu = bp * bq;
+      if (bd <= 0.005) b05 += bu;
+      if (bd <= 0.015) {
+        b15 += bu;
+        if (bd <= 0.012) {
+          var bk = String(Math.floor(bp / bStep));
+          if (!bidBuckets[bk]) bidBuckets[bk] = { price: Math.floor(bp / bStep) * bStep, usd: 0 };
+          bidBuckets[bk].usd += bu;
+        }
+      }
+    }
+    for (var j = 0; j < asks.length; j++) {
+      var ap = asks[j][0], aq = asks[j][1];
+      if (!(aq > 0)) continue;
+      var ad = (ap - mid) / mid;
+      var au = ap * aq;
+      if (ad <= 0.005) a05 += au;
+      if (ad <= 0.015) {
+        a15 += au;
+        if (ad <= 0.012) {
+          var ak = String(Math.ceil(ap / bStep));
+          if (!askBuckets[ak]) askBuckets[ak] = { price: Math.ceil(ap / bStep) * bStep, usd: 0 };
+          askBuckets[ak].usd += au;
+        }
+      }
+    }
+    // Fallback if book is shallower than 0.5%
+    if (b05 + a05 === 0) {
+      for (var i2 = 0; i2 < bids.length; i2++) b05 += bids[i2][0] * bids[i2][1];
+      for (var j2 = 0; j2 < asks.length; j2++) a05 += asks[j2][0] * asks[j2][1];
+    }
+    var tot05 = b05 + a05, tot15 = b15 + a15;
+    var rawBid05 = tot05 > 0 ? (b05 / tot05 * 100) : 50;
+    var rawBid15 = tot15 > 0 ? (b15 / tot15 * 100) : rawBid05;
+
+    var alpha = obIntelState.samples === 1 ? 1 : 0.25;
+    obIntelState.emaBidPct05 = obIntelState.emaBidPct05 * (1 - alpha) + rawBid05 * alpha;
+    obIntelState.emaBidPct15 = obIntelState.emaBidPct15 * (1 - alpha) + rawBid15 * alpha;
+    obIntelState.emaDepth05 = obIntelState.samples === 1 ? tot05 : (obIntelState.emaDepth05 * 0.88 + tot05 * 0.12);
+    obIntelState.emaSpreadPct = obIntelState.samples === 1 ? spreadPct : (obIntelState.emaSpreadPct * 0.88 + spreadPct * 0.12);
+
+    // Sustained imbalance streak
+    var sideNow = obIntelState.emaBidPct05 >= 62 ? "bid" : (obIntelState.emaBidPct05 <= 38 ? "ask" : "");
+    if (sideNow && sideNow === obIntelState.imbStreakSide) {
+      var durSec = Math.round((now - obIntelState.imbStreakStart) / 1000);
+      if (durSec >= 15 && durSec <= 25) {
+        obPushEvent("imb:" + sideNow,
+          (sideNow === "bid" ? "Alıcı baskısı sürüyor (%" + Math.round(obIntelState.emaBidPct05) + ")" : "Satıcı baskısı sürüyor (%" + Math.round(100 - obIntelState.emaBidPct05) + ")"),
+          sideNow === "bid" ? "bull" : "bear");
+      }
+    } else if (sideNow) {
+      obIntelState.imbStreakSide = sideNow;
+      obIntelState.imbStreakStart = now;
+    } else {
+      obIntelState.imbStreakSide = "";
+      obIntelState.imbStreakStart = 0;
+    }
+
+    // Notable walls detection across buckets
+    var allB = [];
+    Object.keys(bidBuckets).forEach(function (k) { allB.push({ side: "bid", key: "b:" + k, price: bidBuckets[k].price, usd: bidBuckets[k].usd }); });
+    Object.keys(askBuckets).forEach(function (k) { allB.push({ side: "ask", key: "a:" + k, price: askBuckets[k].price, usd: askBuckets[k].usd }); });
+    var usds = allB.map(function (x) { return x.usd; }).sort(function (a, b) { return a - b; });
+    var medUsd = usds.length ? usds[Math.floor(usds.length / 2)] : 0;
+    var meanUsd = usds.length ? usds.reduce(function (a, b) { return a + b; }, 0) / usds.length : 0;
+    var minWallUsd = Math.max(medUsd * 5.5, meanUsd * 3.0, tot05 * 0.09);
+    var curMap = {};
+    allB.forEach(function (b) {
+      if (b.usd >= minWallUsd && b.usd > 5000) curMap[b.key] = b;
+    });
+
+    // Update tracked walls & detect pulled/eaten
+    var trk = obIntelState.trackedWalls;
+    Object.keys(curMap).forEach(function (k) {
+      var b = curMap[k];
+      var distPct = (b.price - mid) / mid * 100;
+      if (!trk[k]) {
+        trk[k] = { side: b.side, price: b.price, firstSeen: now, lastSeen: now, peakUsd: b.usd, curUsd: b.usd, samples: 1, distPct: distPct };
+      } else {
+        trk[k].lastSeen = now;
+        trk[k].curUsd = b.usd;
+        trk[k].peakUsd = Math.max(trk[k].peakUsd, b.usd);
+        trk[k].samples++;
+        trk[k].distPct = distPct;
+      }
+    });
+    Object.keys(trk).forEach(function (k) {
+      var w = trk[k];
+      if (curMap[k]) return;
+      var age = now - w.lastSeen;
+      if (w.samples >= 3) {
+        // Wall vanished after being persistent
+        var distNow = Math.abs(w.price - mid) / mid;
+        var crossed = (w.side === "bid" && mid <= w.price * 1.0008) || (w.side === "ask" && mid >= w.price * 0.9992) || distNow < 0.0008;
+        if (crossed) {
+          obPushEvent("eat:" + k, fmtPrice(w.price) + " " + (w.side === "bid" ? "alış" : "satış") + " duvarı yenildi (" + fmtUsd(w.peakUsd) + ")", w.side === "bid" ? "bear" : "bull");
+        } else {
+          obPushEvent("pull:" + k, fmtPrice(w.price) + " " + (w.side === "bid" ? "alış" : "satış") + " duvarı çekildi (" + fmtUsd(w.peakUsd) + ")", "warn");
+        }
+        delete trk[k];
+      } else if (age > 12000) {
+        delete trk[k];
+      }
+    });
+
+    var persist = Object.keys(trk).map(function (k) { return trk[k]; })
+      .filter(function (w) { return w.samples >= 3; })
+      .sort(function (a, b) { return b.curUsd - a.curUsd; })
+      .slice(0, 4);
+    obIntelState.persistentWalls = persist;
+
+    // Thin liquidity / wide spread
+    var thinLiq = obIntelState.samples >= 4 && obIntelState.emaDepth05 > 0 && tot05 < obIntelState.emaDepth05 * 0.58;
+    var wideSpread = obIntelState.samples >= 4 && obIntelState.emaSpreadPct > 0 && spreadPct > obIntelState.emaSpreadPct * 2.2 && spreadPct > 0.015;
+    if (thinLiq) obPushEvent("thin", "±%0.5 derinlikte likidite inceldi (" + fmtUsd(tot05) + ")", "warn");
+    if (wideSpread) obPushEvent("spread", "Spread olağandışı genişledi (%" + spreadPct.toFixed(3) + ")", "warn");
+
+    // Build concise plain-Turkish commentary (max 3 lines)
+    var lines = [];
+    var bp05 = Math.round(obIntelState.emaBidPct05);
+    var streakSec = obIntelState.imbStreakStart ? Math.round((now - obIntelState.imbStreakStart) / 1000) : 0;
+    if (bp05 >= 62) {
+      lines.push("±%0.5 derinlikte alıcılar %" + bp05 + " baskın" + (streakSec >= 10 ? " (" + streakSec + " sn'dir sürüyor)." : "."));
+    } else if (bp05 <= 38) {
+      lines.push("±%0.5 derinlikte satıcılar %" + (100 - bp05) + " baskın" + (streakSec >= 10 ? " (" + streakSec + " sn'dir sürüyor)." : "."));
+    } else {
+      lines.push("±%0.5 derinlik dengede (Alış %" + bp05 + " / Satış %" + (100 - bp05) + ", toplam " + fmtUsd(tot05) + ").");
+    }
+    if (persist.length) {
+      var topW = persist[0];
+      var dStr = (topW.distPct >= 0 ? "+" : "") + topW.distPct.toFixed(2) + "%";
+      lines.push((topW.side === "bid" ? "Altta " : "Üstte ") + fmtPrice(topW.price) + " (" + dStr + ") seviyesinde " + fmtUsd(topW.curUsd) + " kalıcı " + (topW.side === "bid" ? "alış" : "satış") + " duvarı.");
+    } else if (obIntelState.samples >= 3) {
+      lines.push("Yakın ±%1.2 bantta belirgin kalıcı duvar yok.");
+    }
+    if (wideSpread) lines.push("Uyarı: spread normalin üstünde (%" + spreadPct.toFixed(3) + "), kayma riski.");
+    else if (thinLiq) lines.push("Uyarı: yakın derinlik inceldi (" + fmtUsd(tot05) + "), ani sıçrama olabilir.");
+    obIntelState.summaryLines = lines.slice(0, 3);
+
+    // Cautious score for Asistan+ (capped to [-55, +55]; 25 Dec research showed OB alone doesn't hold OOS)
+    var sc = 0;
+    if (bp05 >= 62 && streakSec >= 10) sc += Math.min(35, (bp05 - 50) * 1.4);
+    else if (bp05 <= 38 && streakSec >= 10) sc -= Math.min(35, (50 - bp05) * 1.4);
+    var bWallUsd = 0, aWallUsd = 0;
+    persist.forEach(function (w) { if (w.side === "bid") bWallUsd += w.curUsd; else aWallUsd += w.curUsd; });
+    if (bWallUsd + aWallUsd > 0) sc += ((bWallUsd - aWallUsd) / (bWallUsd + aWallUsd)) * 20;
+    obIntelState.score = clamp(Math.round(sc), -55, 55);
+    obIntelState.valText = "Alış %" + bp05 + (persist.length ? (" · " + persist.length + " duvar") : "");
+    if (obIntelState.score >= 16) {
+      obIntelState.reason = "Order Book (±%0.5) alıcı ağırlıklı (%" + bp05 + ") — ikincil teyit olarak olumlu (tek başına zayıf).";
+    } else if (obIntelState.score <= -16) {
+      obIntelState.reason = "Order Book (±%0.5) satıcı ağırlıklı (%" + (100 - bp05) + ") — ikincil teyit olarak baskılı (tek başına zayıf).";
+    } else {
+      obIntelState.reason = "";
+    }
+
+    // Forward outcome tracker for OB-based strategy ideas (cannot be backtested on free history)
+    obUpdateForwardOutcomes(sym, mid, now);
+    if (Math.abs(obIntelState.score) >= 24 && streakSec >= 15) {
+      var lastSame = obFwdRecords.length ? obFwdRecords[obFwdRecords.length - 1] : null;
+      if (!lastSame || lastSame.sym !== sym || now - lastSame.ts > 15 * 60000) {
+        obFwdRecords.push({
+          id: now.toString(36),
+          sym: sym,
+          ts: now,
+          clock: nowTsiClock().slice(0, 5),
+          dir: obIntelState.score > 0 ? "long" : "short",
+          entry: mid,
+          note: (obIntelState.score > 0 ? "Alış %" + bp05 : "Satış %" + (100 - bp05)) + (persist.length ? " + duvar" : ""),
+          res15: null,
+          res60: null
+        });
+        obSaveFwd();
+      }
+    }
+    obRenderCommentary();
+  }
+
+  function obUpdateForwardOutcomes(sym, mid, now) {
+    var dirty = false;
+    for (var i = 0; i < obFwdRecords.length; i++) {
+      var rec = obFwdRecords[i];
+      if (rec.sym !== sym) continue;
+      var ageMin = (now - rec.ts) / 60000;
+      var chgPct = ((mid - rec.entry) / rec.entry) * 100 * (rec.dir === "long" ? 1 : -1);
+      if (rec.res15 === null && ageMin >= 15) { rec.res15 = Number(chgPct.toFixed(3)); dirty = true; }
+      if (rec.res60 === null && ageMin >= 60) { rec.res60 = Number(chgPct.toFixed(3)); dirty = true; }
+    }
+    if (dirty) obSaveFwd();
+  }
+
+  function obRenderCommentary() {
+    if (!obUi || !obUi.isOpen()) return;
+    var box = obUi.panel.querySelector("[data-ob-intel]");
+    if (!box) return;
+    var st = obIntelState;
+    if (!st.summaryLines.length) {
+      box.innerHTML = "<div class='stx-obi-title'>Yorum &amp; Derinlik Tespitleri</div><div class='stx-obi-muted'>Derin emir defteri (500 kademe) analiz ediliyor…</div>";
+      return;
+    }
+    var sumHtml = st.summaryLines.map(function (l) { return "<li>" + pnEsc(l) + "</li>"; }).join("");
+    var evHtml = st.events.length
+      ? "<div class='stx-obi-evhead'>Son Olaylar</div><div class='stx-obi-evs'>" +
+        st.events.slice(0, 4).map(function (e) {
+          return "<div class='stx-obi-ev " + pnEsc(e.tone) + "'><span>" + pnEsc(e.clock) + "</span>" + pnEsc(e.text) + "</div>";
+        }).join("") + "</div>"
+      : "";
+    box.innerHTML = "<div class='stx-obi-title'>Yorum &amp; Derinlik Tespitleri <span class='stx-obi-tag'>±%0.5–1.5</span></div>" +
+      "<ul class='stx-obi-list'>" + sumHtml + "</ul>" + evHtml;
+  }
+
+  function obSyncBgPolling() {
+    var needBg = apOpen && (!obUi || !obUi.isOpen());
+    if (needBg && !obBgTimer) {
+      var poll = async function () {
+        if (!apOpen || (obUi && obUi.isOpen())) return;
+        var sym = getSymbol();
+        try {
+          var r = await fetch("https://fapi.binance.com/fapi/v1/depth?symbol=" + encodeURIComponent(sym) + "&limit=500");
+          if (!r.ok) return;
+          var d = await r.json();
+          if (getSymbol() !== sym) return;
+          var bids = (d.bids || []).map(function (x) { return [parseFloat(x[0]), parseFloat(x[1])]; });
+          var asks = (d.asks || []).map(function (x) { return [parseFloat(x[0]), parseFloat(x[1])]; });
+          obAnalyzeSnapshot(sym, bids, asks);
+        } catch (e) {}
+      };
+      poll();
+      obBgTimer = setInterval(poll, 15000);
+    } else if (!needBg && obBgTimer) {
+      clearInterval(obBgTimer);
+      obBgTimer = null;
+    }
+  }
+
+
+  // ================================================================== 13. ENRICHED ICT & PRICE ACTION MODULE (attached to #ict-pop)
+  var ICT_PA_LS = "strix_ict_pa_v1";
+  var ICT_PA_CONCEPTS = [
+    { id: "swing",  label: "Swing High / Swing Low",     def: true,  desc: "Onaylı tepe (SH) ve dip (SL) dönüş noktaları" },
+    { id: "bos",    label: "BOS (Yapı Kırılımı)",        def: true,  desc: "Trend yönünde son swing tepe/dibinin kapanışla kırılması" },
+    { id: "choch",  label: "CHoCH / MSS (Dönüş)",        def: true,  desc: "Ters yöne ilk yapı kırılımı — olası trend değişimi" },
+    { id: "ob",     label: "Order Block (OB)",           def: true,  desc: "Yapı kıran sert hareketten önceki son zıt renkli mum" },
+    { id: "bb",     label: "Breaker Block (BB)",         def: false, desc: "Kapanışla kırılıp destek↔direnç rol değiştiren OB" },
+    { id: "mb",     label: "Mitigation Block (MB)",      def: false, desc: "Süpürme olmadan başarısız olup yeniden test edilen blok" },
+    { id: "hhll",   label: "HH / HL / LH / LL",          def: false, desc: "Yükselen/alçalan tepe ve dip yapı etiketleri" },
+    { id: "bslssl", label: "BSL / SSL Likidite",         def: false, desc: "Alıcı (BSL) ve satıcı (SSL) stop kümelerinin uç seviyeleri" },
+    { id: "eqhl",   label: "EQH / EQL (Eşit Tepe/Dip)",  def: false, desc: "Birbirine çok yakın çift tepe/dip — güçlü likidite mıknatısı" },
+    { id: "sweep",  label: "Likidite Süpürme (Sweep)",   def: false, desc: "Önceki swing üstüne/altına fitil atıp içeride kapanma" },
+    { id: "pd",     label: "Premium / Discount (EQ %50)",def: false, desc: "Son işlem aralığının %50 üstü pahalı, altı ucuz bölge" },
+    { id: "ote",    label: "OTE (%61.8 – %78.6)",        def: false, desc: "Son impuls hareketinin optimal Fibonacci giriş bandı" },
+    { id: "pdhl",   label: "PDH / PDL (Önceki Gün)",     def: false, desc: "Önceki UTC gününün en yüksek ve en düşük seviyeleri" },
+    { id: "disp",   label: "Displacement (Sert İvme)",   def: false, desc: "Gövdesi 1.5× ATR üstünde güçlü kurumsal mumlar" }
+  ];
+  var ictPaDef = {};
+  ICT_PA_CONCEPTS.forEach(function (c) { ictPaDef[c.id] = c.def; });
+  var ictPaCfg = pnLoad(ICT_PA_LS, ictPaDef);
+  var ictPaCanvas = null, ictPaKey = "", ictPaCache = null;
+
+  function ictPaSave() { pnSave(ICT_PA_LS, ictPaCfg); }
+  function ictToggleActive() {
+    var b = document.getElementById("ict-toggle");
+    return !!(b && b.classList.contains("active"));
+  }
+
+  // Zero-lookahead causal ICT & Price Action engine on candle series d ({t,o,h,l,c,v})
+  // Every swing pivot at index p is ONLY known once bar i = p + k closes.
+  function ictPaAnalyze(d, k) {
+    k = k || 3;
+    var n = d.c.length;
+    var out = {
+      swings: [],   // { i, conf, kind:'H'|'L', price, tag:'HH'|'HL'|'LH'|'LL'|'SH'|'SL' }
+      bos: [],      // { i, fromI, price, dir:'bull'|'bear', kind:'BOS'|'CHoCH' }
+      obs: [],      // { i, t, high, low, dir:'bull'|'bear', broken:false, brokenAt:-1, breaker:false }
+      mbs: [],      // { i, t, high, low, dir:'bull'|'bear' }
+      sweeps: [],   // { i, t, price, level, dir:'bull'|'bear' }
+      eqs: [],      // { i1, i2, price, kind:'EQH'|'EQL' }
+      bsl: null,    // { price, i }
+      ssl: null,    // { price, i }
+      range: null,  // { high, low, eq, dir, oteLow, oteHigh, startI }
+      pdh: null, pdl: null,
+      disps: [],    // { i, t, dir:'bull'|'bear', price }
+      fvgs: []      // { i, low, high, dir:'bull'|'bear', active:true }
+    };
+    if (n < 20) return out;
+    var atr = pnAtr(d.h, d.l, d.c, 14);
+    var lastH = null, prevH = null, lastL = null, prevL = null;
+    var trend = 0; // 1 bull, -1 bear, 0 init
+    var brokenHIdx = -1, brokenLIdx = -1;
+    var activeObs = [];
+    var activeFvgs = [];
+
+    for (var i = 0; i < n; i++) {
+      var a = atr[i] || (d.c[i] * 0.004);
+      // 1. Causal FVG (3-bar pattern ending at bar i)
+      if (i >= 2) {
+        if (d.l[i] > d.h[i - 2] && (d.l[i] - d.h[i - 2]) >= a * 0.2) {
+          var fg = { i: i, low: d.h[i - 2], high: d.l[i], dir: "bull", active: true };
+          out.fvgs.push(fg); activeFvgs.push(fg);
+        } else if (d.h[i] < d.l[i - 2] && (d.l[i - 2] - d.h[i]) >= a * 0.2) {
+          var fg2 = { i: i, low: d.h[i], high: d.l[i - 2], dir: "bear", active: true };
+          out.fvgs.push(fg2); activeFvgs.push(fg2);
+        }
+        for (var f = activeFvgs.length - 1; f >= 0; f--) {
+          var z = activeFvgs[f];
+          if (z.i === i) continue;
+          if ((z.dir === "bull" && d.c[i] < z.low) || (z.dir === "bear" && d.c[i] > z.high)) {
+            z.active = false; activeFvgs.splice(f, 1);
+          }
+        }
+      }
+
+      // 2. Displacement candle
+      var body = Math.abs(d.c[i] - d.o[i]);
+      var rng = Math.max(1e-12, d.h[i] - d.l[i]);
+      if (i >= 14 && body >= a * 1.5 && body / rng >= 0.65) {
+        out.disps.push({ i: i, t: d.t[i], dir: d.c[i] > d.o[i] ? "bull" : "bear", price: d.c[i] > d.o[i] ? d.l[i] : d.h[i] });
+      }
+
+      // 3. Causal confirmed pivot at p = i - k
+      var p = i - k;
+      if (p >= k) {
+        var isH = true, isL = true;
+        for (var u = 1; u <= k; u++) {
+          if (d.h[p] < d.h[p - u] || d.h[p] <= d.h[p + u]) isH = false;
+          if (d.l[p] > d.l[p - u] || d.l[p] >= d.l[p + u]) isL = false;
+        }
+        if (isH) {
+          var tagH = lastH ? (d.h[p] > lastH.price ? "HH" : "LH") : "SH";
+          var swH = { i: p, conf: i, t: d.t[p], kind: "H", price: d.h[p], tag: tagH };
+          out.swings.push(swH);
+          // Equal Highs check
+          if (lastH && Math.abs(d.h[p] - lastH.price) <= Math.max(a * 0.28, d.h[p] * 0.0008) && (p - lastH.i) >= 4) {
+            out.eqs.push({ i1: lastH.i, i2: p, t1: d.t[lastH.i], t2: d.t[p], price: (d.h[p] + lastH.price) / 2, kind: "EQH" });
+          }
+          // Mitigation block: lower high (failed to sweep prior high)
+          if (lastH && d.h[p] < lastH.price && trend === -1) {
+            for (var mb = p; mb >= Math.max(0, p - 4); mb--) {
+              if (d.c[mb] > d.o[mb]) { out.mbs.push({ i: mb, t: d.t[mb], high: d.h[mb], low: d.l[mb], dir: "bear" }); break; }
+            }
+          }
+          prevH = lastH; lastH = swH;
+        }
+        if (isL) {
+          var tagL = lastL ? (d.l[p] < lastL.price ? "LL" : "HL") : "SL";
+          var swL = { i: p, conf: i, t: d.t[p], kind: "L", price: d.l[p], tag: tagL };
+          out.swings.push(swL);
+          if (lastL && Math.abs(d.l[p] - lastL.price) <= Math.max(a * 0.28, d.l[p] * 0.0008) && (p - lastL.i) >= 4) {
+            out.eqs.push({ i1: lastL.i, i2: p, t1: d.t[lastL.i], t2: d.t[p], price: (d.l[p] + lastL.price) / 2, kind: "EQL" });
+          }
+          if (lastL && d.l[p] > lastL.price && trend === 1) {
+            for (var mb2 = p; mb2 >= Math.max(0, p - 4); mb2--) {
+              if (d.c[mb2] < d.o[mb2]) { out.mbs.push({ i: mb2, t: d.t[mb2], high: d.h[mb2], low: d.l[mb2], dir: "bull" }); break; }
+            }
+          }
+          prevL = lastL; lastL = swL;
+        }
+      }
+
+      // 4. Liquidity Sweep (wick beyond prior confirmed swing, close back inside)
+      if (lastH && lastH.i < i && d.h[i] > lastH.price && d.c[i] < lastH.price) {
+        out.sweeps.push({ i: i, t: d.t[i], price: d.h[i], level: lastH.price, dir: "bear" });
+      }
+      if (lastL && lastL.i < i && d.l[i] < lastL.price && d.c[i] > lastL.price) {
+        out.sweeps.push({ i: i, t: d.t[i], price: d.l[i], level: lastL.price, dir: "bull" });
+      }
+
+      // 5. BOS / CHoCH + Order Block creation
+      if (lastH && lastH.i !== brokenHIdx && d.c[i] > lastH.price) {
+        brokenHIdx = lastH.i;
+        var kindB = trend === -1 ? "CHoCH" : "BOS";
+        trend = 1;
+        out.bos.push({ i: i, fromI: lastH.i, t1: d.t[lastH.i], t2: d.t[i], price: lastH.price, dir: "bull", kind: kindB });
+        // Bullish OB: last bearish candle before the impulsive push
+        for (var ob = i - 1; ob >= Math.max(0, i - 12); ob--) {
+          if (d.c[ob] < d.o[ob]) {
+            var newOb = { i: ob, conf: i, t: d.t[ob], high: d.h[ob], low: d.l[ob], dir: "bull", broken: false, brokenAt: -1, breaker: false };
+            out.obs.push(newOb); activeObs.push(newOb);
+            break;
+          }
+        }
+      }
+      if (lastL && lastL.i !== brokenLIdx && d.c[i] < lastL.price) {
+        brokenLIdx = lastL.i;
+        var kindS = trend === 1 ? "CHoCH" : "BOS";
+        trend = -1;
+        out.bos.push({ i: i, fromI: lastL.i, t1: d.t[lastL.i], t2: d.t[i], price: lastL.price, dir: "bear", kind: kindS });
+        for (var ob2 = i - 1; ob2 >= Math.max(0, i - 12); ob2--) {
+          if (d.c[ob2] > d.o[ob2]) {
+            var newOb2 = { i: ob2, conf: i, t: d.t[ob2], high: d.h[ob2], low: d.l[ob2], dir: "bear", broken: false, brokenAt: -1, breaker: false };
+            out.obs.push(newOb2); activeObs.push(newOb2);
+            break;
+          }
+        }
+      }
+
+      // 6. Breaker Block: OB cleanly broken by a close in opposite direction
+      for (var oIdx = activeObs.length - 1; oIdx >= 0; oIdx--) {
+        var curOb = activeObs[oIdx];
+        if (i <= curOb.conf) continue;
+        if (curOb.dir === "bull" && d.c[i] < curOb.low) {
+          curOb.broken = true; curOb.brokenAt = i; curOb.breaker = true; curOb.breakerDir = "bear";
+          activeObs.splice(oIdx, 1);
+        } else if (curOb.dir === "bear" && d.c[i] > curOb.high) {
+          curOb.broken = true; curOb.brokenAt = i; curOb.breaker = true; curOb.breakerDir = "bull";
+          activeObs.splice(oIdx, 1);
+        }
+      }
+    }
+
+    // 7. BSL / SSL: highest un-swept swing high & lowest un-swept swing low in recent 160 bars
+    var curP = d.c[n - 1];
+    var recentCut = Math.max(0, n - 180);
+    var bestBsl = null, bestSsl = null;
+    for (var s = 0; s < out.swings.length; s++) {
+      var sw = out.swings[s];
+      if (sw.i < recentCut) continue;
+      if (sw.kind === "H" && sw.price > curP && (!bestBsl || sw.price > bestBsl.price)) bestBsl = sw;
+      if (sw.kind === "L" && sw.price < curP && (!bestSsl || sw.price < bestSsl.price)) bestSsl = sw;
+    }
+    out.bsl = bestBsl;
+    out.ssl = bestSsl;
+
+    // 8. Premium / Discount & OTE from latest major swing pair
+    var recentH = out.swings.filter(function (x) { return x.kind === "H"; }).slice(-3);
+    var recentL = out.swings.filter(function (x) { return x.kind === "L"; }).slice(-3);
+    if (recentH.length && recentL.length) {
+      var rH = recentH.reduce(function (a, b) { return b.price > a.price ? b : a; });
+      var rL = recentL.reduce(function (a, b) { return b.price < a.price ? b : a; });
+      if (rH.price > rL.price) {
+        var dir = rH.i > rL.i ? "bull" : "bear";
+        var span = rH.price - rL.price;
+        var eq = (rH.price + rL.price) / 2;
+        var oteLow = dir === "bull" ? (rH.price - span * 0.786) : (rL.price + span * 0.618);
+        var oteHigh = dir === "bull" ? (rH.price - span * 0.618) : (rL.price + span * 0.786);
+        out.range = { high: rH.price, low: rL.price, eq: eq, dir: dir, oteLow: oteLow, oteHigh: oteHigh, startI: Math.min(rH.i, rL.i) };
+      }
+    }
+
+    // 9. Previous UTC Day High / Low (PDH / PDL)
+    var lastDay = Math.floor(d.t[n - 1] / 86400);
+    var pDay = lastDay - 1;
+    var pdh = -Infinity, pdl = Infinity;
+    for (var q = 0; q < n; q++) {
+      var day = Math.floor(d.t[q] / 86400);
+      if (day === pDay) {
+        if (d.h[q] > pdh) pdh = d.h[q];
+        if (d.l[q] < pdl) pdl = d.l[q];
+      }
+    }
+    if (isFinite(pdh) && isFinite(pdl)) { out.pdh = pdh; out.pdl = pdl; }
+    out.trend = trend;
+    return out;
+  }
+
+  function ensureIctPaUi(chartEl) {
+    var pop = document.getElementById("ict-pop");
+    if (!pop || document.getElementById("stx-ict-pa-sec")) return;
+    var sec = document.createElement("div");
+    sec.id = "stx-ict-pa-sec";
+    sec.className = "stx-ict-pa-sec";
+    var rowsHtml = ICT_PA_CONCEPTS.map(function (c) {
+      return "<label class='stx-ict-row' title='" + pnEsc(c.desc) + "'>" +
+        "<input type='checkbox' data-ict-pa='" + c.id + "' " + (ictPaCfg[c.id] ? "checked" : "") + " />" +
+        "<span class='stx-ict-txt'><b>" + pnEsc(c.label) + "</b><small>" + pnEsc(c.desc) + "</small></span>" +
+        "</label>";
+    }).join("");
+    sec.innerHTML =
+      "<div class='stx-ict-pa-head'><span>Price Action &amp; ICT Kavramları</span>" +
+      "<span class='stx-ict-pa-acts'><button type='button' class='stx-zn-mini' data-ict-pa-all='0'>Temizle</button>" +
+      "<button type='button' class='stx-zn-mini' data-ict-pa-all='def'>Önerilen</button></span></div>" +
+      "<div class='stx-ict-pa-list'>" + rowsHtml + "</div>";
+    var info = document.getElementById("ict-info");
+    if (info && info.parentNode === pop) pop.insertBefore(sec, info);
+    else pop.appendChild(sec);
+
+    sec.addEventListener("change", function (ev) {
+      var cb = ev.target;
+      if (!cb || !cb.hasAttribute("data-ict-pa")) return;
+      var id = cb.getAttribute("data-ict-pa");
+      ictPaCfg[id] = !!cb.checked;
+      ictPaSave();
+      // If user explicitly ticks a concept while ICT FVG master button is off, turn it on so she sees it immediately
+      if (cb.checked && !ictToggleActive()) {
+        var btn = document.getElementById("ict-toggle");
+        if (btn) { btn.click(); pop.classList.remove("hidden"); }
+      }
+    });
+    sec.querySelectorAll("[data-ict-pa-all]").forEach(function (b) {
+      b.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var mode = b.getAttribute("data-ict-pa-all");
+        ICT_PA_CONCEPTS.forEach(function (c) { ictPaCfg[c.id] = mode === "def" ? c.def : false; });
+        ictPaSave();
+        sec.querySelectorAll("[data-ict-pa]").forEach(function (el) { el.checked = !!ictPaCfg[el.getAttribute("data-ict-pa")]; });
+      });
+    });
+
+    if (!ictPaCanvas) {
+      ictPaCanvas = document.createElement("canvas");
+      ictPaCanvas.id = "stx-ict-pa-canvas";
+      ictPaCanvas.className = "stx-canvas";
+      chartEl.appendChild(ictPaCanvas);
+    }
+  }
+
+  function drawIctPa() {
+    if (!ictPaCanvas) return;
+    var chartEl = document.getElementById("chart");
+    if (!chartEl) return;
+    var anyOn = false;
+    for (var k in ictPaCfg) if (ictPaCfg[k]) { anyOn = true; break; }
+    if (!ictToggleActive() || !anyOn) {
+      if (ictPaCanvas.width) { ictPaCanvas.getContext("2d").clearRect(0, 0, ictPaCanvas.width, ictPaCanvas.height); ictPaCanvas.width = 0; }
+      return;
+    }
+    var o = of(), c = getCandles();
+    if (!o || !o.chart || !o.candleSeries || !c) return;
+    var n = pnVisibleN(c);
+    if (n < 20) return;
+    var key = getSymbol() + "|" + getActiveTf() + "|" + n + "|" + c.t[n - 1] + "|" + c.c[n - 1];
+    if (key !== ictPaKey || !ictPaCache) {
+      ictPaKey = key;
+      ictPaCache = ictPaAnalyze(pnSliceCandles(c, n), 3);
+    }
+    var sc = syncCanvas(ictPaCanvas, chartEl);
+    if (!sc) return;
+    var ctx = sc.ctx, w = sc.w, h = sc.h;
+    var ts = o.chart.timeScale(), series = o.candleSeries;
+    var rightEdge = w - 64;
+    var A = ictPaCache;
+
+    function hLine(price, xStart, xEnd, col, dash, label, labelRight) {
+      var y = series.priceToCoordinate(price);
+      if (y == null || y < 6 || y > h - 18) return;
+      ctx.save();
+      ctx.beginPath();
+      if (dash) ctx.setLineDash(dash);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.15;
+      ctx.moveTo(Math.max(0, xStart), Math.round(y) + 0.5);
+      ctx.lineTo(Math.min(rightEdge, xEnd), Math.round(y) + 0.5);
+      ctx.stroke();
+      if (label) {
+        ctx.font = "700 9.5px Inter, system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+        var tw = ctx.measureText(label).width;
+        var lx = labelRight ? (Math.min(rightEdge, xEnd) - tw - 8) : (Math.max(4, xStart + 4));
+        ctx.fillStyle = "rgba(13,18,28,0.82)";
+        ctx.fillRect(lx - 3, y - 7, tw + 6, 14);
+        ctx.fillStyle = col;
+        ctx.fillText(label, lx, y);
+      }
+      ctx.restore();
+    }
+
+    // 1. Premium / Discount & OTE (drawn first, behind everything)
+    if ((ictPaCfg.pd || ictPaCfg.ote) && A.range) {
+      var rg = A.range;
+      var x0 = ts.timeToCoordinate(c.t[rg.startI]);
+      if (x0 == null) x0 = Math.max(0, rightEdge - 260);
+      x0 = Math.max(0, Math.min(rightEdge - 80, x0));
+      if (ictPaCfg.pd) {
+        var yH = series.priceToCoordinate(rg.high), yE = series.priceToCoordinate(rg.eq), yL = series.priceToCoordinate(rg.low);
+        if (yH != null && yE != null && yL != null) {
+          ctx.fillStyle = "rgba(244, 63, 94, 0.05)";
+          ctx.fillRect(x0, Math.min(yH, yE), rightEdge - x0, Math.abs(yE - yH));
+          ctx.fillStyle = "rgba(34, 197, 94, 0.05)";
+          ctx.fillRect(x0, Math.min(yE, yL), rightEdge - x0, Math.abs(yL - yE));
+          hLine(rg.eq, x0, rightEdge, "#94a3b8", [4, 4], "EQ %50 " + fmtPrice(rg.eq), true);
+        }
+      }
+      if (ictPaCfg.ote) {
+        var yO1 = series.priceToCoordinate(rg.oteHigh), yO2 = series.priceToCoordinate(rg.oteLow);
+        if (yO1 != null && yO2 != null) {
+          var ot = Math.min(yO1, yO2), obH = Math.abs(yO2 - yO1);
+          ctx.fillStyle = "rgba(250, 204, 21, 0.10)";
+          ctx.fillRect(x0, ot, rightEdge - x0, obH);
+          ctx.strokeStyle = "rgba(250, 204, 21, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x0 + 0.5, ot + 0.5, rightEdge - x0 - 1, obH);
+          ctx.font = "700 9.5px Inter, system-ui, sans-serif";
+          ctx.fillStyle = "#facc15";
+          ctx.textBaseline = "middle";
+          ctx.fillText("OTE 61.8–78.6", x0 + 6, ot + obH / 2);
+        }
+      }
+    }
+
+    // 2. Order Blocks (max 4 active)
+    if (ictPaCfg.ob) {
+      var actObs = A.obs.filter(function (z) { return !z.broken; }).slice(-4);
+      actObs.forEach(function (z) {
+        var x = ts.timeToCoordinate(z.t);
+        if (x == null) x = 0;
+        if (x > rightEdge) return;
+        var y1 = series.priceToCoordinate(z.high), y2 = series.priceToCoordinate(z.low);
+        if (y1 == null || y2 == null) return;
+        var top = Math.min(y1, y2), bh = Math.max(4, Math.abs(y2 - y1));
+        var col = z.dir === "bull" ? "#22c55e" : "#f43f5e";
+        ctx.fillStyle = hexToRgba(col, 0.16);
+        ctx.fillRect(Math.max(0, x), top, rightEdge - Math.max(0, x), bh);
+        ctx.strokeStyle = hexToRgba(col, 0.72);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.max(0, x) + 0.5, top + 0.5, rightEdge - Math.max(0, x) - 1, bh);
+        ctx.font = "700 9.5px Inter, system-ui, sans-serif";
+        ctx.fillStyle = col;
+        ctx.textBaseline = "middle";
+        ctx.fillText(z.dir === "bull" ? "OB+" : "OB−", Math.max(4, x + 5), top + bh / 2);
+      });
+    }
+
+    // 3. Breaker Blocks (max 3)
+    if (ictPaCfg.bb) {
+      var bbs = A.obs.filter(function (z) { return z.breaker; }).slice(-3);
+      bbs.forEach(function (z) {
+        var x = ts.timeToCoordinate(z.t);
+        if (x == null) x = 0;
+        if (x > rightEdge) return;
+        var y1 = series.priceToCoordinate(z.high), y2 = series.priceToCoordinate(z.low);
+        if (y1 == null || y2 == null) return;
+        var top = Math.min(y1, y2), bh = Math.max(4, Math.abs(y2 - y1));
+        var col = z.breakerDir === "bull" ? "#38bdf8" : "#fb923c";
+        ctx.save();
+        ctx.fillStyle = hexToRgba(col, 0.13);
+        ctx.fillRect(Math.max(0, x), top, rightEdge - Math.max(0, x), bh);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = hexToRgba(col, 0.8);
+        ctx.strokeRect(Math.max(0, x) + 0.5, top + 0.5, rightEdge - Math.max(0, x) - 1, bh);
+        ctx.font = "700 9.5px Inter, system-ui, sans-serif";
+        ctx.fillStyle = col;
+        ctx.textBaseline = "middle";
+        ctx.fillText(z.breakerDir === "bull" ? "BB+" : "BB−", Math.max(4, x + 5), top + bh / 2);
+        ctx.restore();
+      });
+    }
+
+    // 4. Mitigation Blocks (max 2)
+    if (ictPaCfg.mb) {
+      A.mbs.slice(-2).forEach(function (z) {
+        var x = ts.timeToCoordinate(z.t);
+        if (x == null || x > rightEdge) return;
+        var y1 = series.priceToCoordinate(z.high), y2 = series.priceToCoordinate(z.low);
+        if (y1 == null || y2 == null) return;
+        var top = Math.min(y1, y2), bh = Math.max(4, Math.abs(y2 - y1));
+        var col = "#a855f7";
+        ctx.fillStyle = hexToRgba(col, 0.12);
+        ctx.fillRect(Math.max(0, x), top, rightEdge - Math.max(0, x), bh);
+        ctx.strokeStyle = hexToRgba(col, 0.6);
+        ctx.strokeRect(Math.max(0, x) + 0.5, top + 0.5, rightEdge - Math.max(0, x) - 1, bh);
+        ctx.font = "700 9px Inter, system-ui, sans-serif";
+        ctx.fillStyle = col;
+        ctx.textBaseline = "middle";
+        ctx.fillText("MB", Math.max(4, x + 4), top + bh / 2);
+      });
+    }
+
+    // 5. BOS & CHoCH (max 5 recent)
+    if (ictPaCfg.bos || ictPaCfg.choch) {
+      A.bos.slice(-6).forEach(function (b) {
+        if (b.kind === "BOS" && !ictPaCfg.bos) return;
+        if (b.kind === "CHoCH" && !ictPaCfg.choch) return;
+        var x1 = ts.timeToCoordinate(b.t1), x2 = ts.timeToCoordinate(b.t2);
+        if (x1 == null && x2 == null) return;
+        if (x1 == null) x1 = 0;
+        if (x2 == null) x2 = rightEdge;
+        if (x2 < 0 || x1 > rightEdge) return;
+        var col = b.kind === "CHoCH" ? "#facc15" : (b.dir === "bull" ? "#34d399" : "#f472b6");
+        hLine(b.price, x1, x2, col, b.kind === "CHoCH" ? [3, 2] : [6, 3], b.kind + (b.dir === "bull" ? " ↑" : " ↓"), false);
+      });
+    }
+
+    // 6. BSL / SSL
+    if (ictPaCfg.bslssl) {
+      if (A.bsl) {
+        var xb = ts.timeToCoordinate(A.bsl.t);
+        hLine(A.bsl.price, xb == null ? 0 : xb, rightEdge, "#38bdf8", [2, 3], "BSL " + fmtPrice(A.bsl.price), true);
+      }
+      if (A.ssl) {
+        var xs = ts.timeToCoordinate(A.ssl.t);
+        hLine(A.ssl.price, xs == null ? 0 : xs, rightEdge, "#fb923c", [2, 3], "SSL " + fmtPrice(A.ssl.price), true);
+      }
+    }
+
+    // 7. EQH / EQL (max 4)
+    if (ictPaCfg.eqhl) {
+      A.eqs.slice(-4).forEach(function (eq) {
+        var x1 = ts.timeToCoordinate(eq.t1), x2 = ts.timeToCoordinate(eq.t2);
+        if (x2 == null || x2 < 0) return;
+        hLine(eq.price, x1 == null ? 0 : x1, Math.min(rightEdge, x2 + 40), eq.kind === "EQH" ? "#f472b6" : "#34d399", [2, 2], eq.kind, true);
+      });
+    }
+
+    // 8. PDH / PDL
+    if (ictPaCfg.pdhl && A.pdh && A.pdl) {
+      hLine(A.pdh, 0, rightEdge, "#60a5fa", [8, 4], "PDH " + fmtPrice(A.pdh), true);
+      hLine(A.pdl, 0, rightEdge, "#60a5fa", [8, 4], "PDL " + fmtPrice(A.pdl), true);
+    }
+
+    // 9. Swing High / Swing Low & HH/HL/LH/LL (max 14 recent)
+    if (ictPaCfg.swing || ictPaCfg.hhll) {
+      ctx.font = "700 9.5px Inter, system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      A.swings.slice(-14).forEach(function (sw) {
+        var x = ts.timeToCoordinate(sw.t), y = series.priceToCoordinate(sw.price);
+        if (x == null || y == null || x < 4 || x > rightEdge - 4 || y < 12 || y > h - 22) return;
+        var lbl = ictPaCfg.hhll ? sw.tag : (sw.kind === "H" ? "SH" : "SL");
+        var col = sw.kind === "H" ? "#f472b6" : "#34d399";
+        var py = sw.kind === "H" ? y - 10 : y + 10;
+        var tw = ctx.measureText(lbl).width;
+        ctx.fillStyle = "rgba(13,18,28,0.78)";
+        ctx.fillRect(x - tw / 2 - 3, py - 6, tw + 6, 12);
+        ctx.fillStyle = col;
+        ctx.fillText(lbl, x - tw / 2, py);
+      });
+    }
+
+    // 10. Sweeps (max 6)
+    if (ictPaCfg.sweep) {
+      ctx.font = "700 9.5px Inter, system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      A.sweeps.slice(-6).forEach(function (sp) {
+        var x = ts.timeToCoordinate(sp.t), y = series.priceToCoordinate(sp.price);
+        if (x == null || y == null || x < 4 || x > rightEdge - 4) return;
+        var py = sp.dir === "bear" ? y - 12 : y + 12;
+        ctx.fillStyle = "#facc15";
+        ctx.fillText(sp.dir === "bear" ? "⚡Sweep" : "⚡Sweep", x - 18, py);
+      });
+    }
+
+    // 11. Displacement markers (max 8)
+    if (ictPaCfg.disp) {
+      A.disps.slice(-8).forEach(function (dp) {
+        var x = ts.timeToCoordinate(dp.t), y = series.priceToCoordinate(dp.price);
+        if (x == null || y == null || x < 4 || x > rightEdge - 4) return;
+        ctx.fillStyle = dp.dir === "bull" ? "#22d3ee" : "#fb7185";
+        ctx.beginPath();
+        ctx.arc(x, dp.dir === "bull" ? y + 5 : y - 5, 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+  }
+
+
+  // ================================================================== 14. ASİSTAN+ STRATEGY LIBRARY, BUILDER & BACKTESTER
+  var STRAT_LS = "strix_strategies_v1";
+  var STRAT_RES_LS = "strix_strat_results_v1";
+  var STRAT_BLOCKS = [
+    { id: "trend_ema", label: "Trend (EMA20/50)" },
+    { id: "bos",       label: "BOS (Yapı Kırılımı)" },
+    { id: "choch",     label: "CHoCH / MSS (Dönüş)" },
+    { id: "sweep",     label: "Likidite Süpürme (Sweep)" },
+    { id: "ob",        label: "Order Block (OB)" },
+    { id: "fvg",       label: "FVG (Boşluk)" },
+    { id: "ote",       label: "Discount / Premium (OTE)" },
+    { id: "kz",        label: "Kill Zone (Londra / NY)" },
+    { id: "rsi",       label: "RSI Momentum Onayı" },
+    { id: "vol",       label: "Hacim Sıçraması (>1.3×)" }
+  ];
+  var DEFAULT_STRATEGIES = [
+    {
+      id: "ict_sweep_ob",
+      name: "ICT Sweep + OB/FVG Dönüşü",
+      desc: "Onaylı likidite süpürmesi sonrası aktif Order Block veya FVG tepkisi",
+      kind: "rule",
+      dir: "both",
+      blocks: ["sweep", "ob"],
+      slAtr: 1.2,
+      tpR: 2.0,
+      builtin: true
+    },
+    {
+      id: "bos_ote_pullback",
+      name: "BOS + Trend Geri Çekilme",
+      desc: "EMA20/50 trend yönünde BOS sonrası Discount/Premium (OTE) alanından devam",
+      kind: "rule",
+      dir: "both",
+      blocks: ["trend_ema", "bos", "ote"],
+      slAtr: 1.3,
+      tpR: 2.0,
+      builtin: true
+    },
+    {
+      id: "kz_trend_cont",
+      name: "Kill Zone + Trend + Hacim",
+      desc: "Londra veya NY Kill Zone saatlerinde EMA trend uyumu ve hacim onayı",
+      kind: "rule",
+      dir: "both",
+      blocks: ["kz", "trend_ema", "rsi"],
+      slAtr: 1.2,
+      tpR: 2.2,
+      builtin: true
+    },
+    {
+      id: "choch_reversal",
+      name: "CHoCH / MSS Yapı Dönüşü",
+      desc: "Onaylı karakter değişimi (CHoCH) + RSI momentum ve hacim teyidi",
+      kind: "rule",
+      dir: "both",
+      blocks: ["choch", "rsi", "vol"],
+      slAtr: 1.3,
+      tpR: 2.0,
+      builtin: true
+    },
+    {
+      id: "ob_forward_watch",
+      name: "Order Book Duvar / Dengesizlik",
+      desc: "Canlı ileri gözlem — geçmiş OB verisi ücretsiz olmadığı için backtest yapılamaz",
+      kind: "ob_forward",
+      dir: "both",
+      blocks: [],
+      slAtr: 1.0,
+      tpR: 1.5,
+      builtin: true
+    }
+  ];
+
+  var apTab = "summary"; // "summary" | "strats"
+  var stratBtTf = "15m";
+  var stratRunningId = null;
+  var stratShowBuilder = false;
+
+  function loadStrategies() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(STRAT_LS) || "null");
+      if (Array.isArray(raw) && raw.length) return raw;
+    } catch (e) {}
+    return JSON.parse(JSON.stringify(DEFAULT_STRATEGIES));
+  }
+  function saveStrategies(list) { try { localStorage.setItem(STRAT_LS, JSON.stringify(list)); } catch (e) {} }
+  function loadStratResults() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(STRAT_RES_LS) || "{}");
+      return raw && typeof raw === "object" ? raw : {};
+    } catch (e) { return {}; }
+  }
+  function saveStratResults(map) { try { localStorage.setItem(STRAT_RES_LS, JSON.stringify(map)); } catch (e) {} }
+
+  var stratList = loadStrategies();
+  var stratResults = loadStratResults();
+
+  // Precompute causal per-bar feature table for zero-lookahead evaluation & backtesting
+  function stratBuildFeatures(d) {
+    var n = d.c.length;
+    var e20 = pnEma(d.c, 20), e50 = pnEma(d.c, 50);
+    var atr = pnAtr(d.h, d.l, d.c, 14);
+    var rsi = pnRsi(d.c, 14);
+    var A = ictPaAnalyze(d, 3);
+
+    // Index causal events by bar i (only available at/after confirmation bar!)
+    var bosAt = new Array(n), sweepAt = new Array(n), obAddedAt = new Array(n), fvgAddedAt = new Array(n);
+    A.bos.forEach(function (b) { if (b.i < n) bosAt[b.i] = b; });
+    A.sweeps.forEach(function (s) { if (s.i < n) sweepAt[s.i] = s; });
+    A.obs.forEach(function (o) { if (o.conf < n) { if (!obAddedAt[o.conf]) obAddedAt[o.conf] = []; obAddedAt[o.conf].push(o); } });
+    A.fvgs.forEach(function (f) { if (f.i < n) { if (!fvgAddedAt[f.i]) fvgAddedAt[f.i] = []; fvgAddedAt[f.i].push(f); } });
+
+    var bullTrend = new Uint8Array(n), bearTrend = new Uint8Array(n);
+    var recentBosBull = new Uint8Array(n), recentBosBear = new Uint8Array(n);
+    var recentChochBull = new Uint8Array(n), recentChochBear = new Uint8Array(n);
+    var recentSweepBull = new Uint8Array(n), recentSweepBear = new Uint8Array(n);
+    var nearObBull = new Uint8Array(n), nearObBear = new Uint8Array(n);
+    var nearFvgBull = new Uint8Array(n), nearFvgBear = new Uint8Array(n);
+    var inDiscount = new Uint8Array(n), inPremium = new Uint8Array(n);
+    var inKz = new Uint8Array(n);
+    var rsiBull = new Uint8Array(n), rsiBear = new Uint8Array(n);
+    var volSpike = new Uint8Array(n);
+
+    var liveObs = [], liveFvgs = [];
+    var lastBosBullI = -999, lastBosBearI = -999;
+    var lastChochBullI = -999, lastChochBearI = -999;
+    var lastSwBullI = -999, lastSwBearI = -999;
+    var volSum = 0;
+
+    for (var i = 0; i < n; i++) {
+      var a = atr[i] || (d.c[i] * 0.004);
+      var cl = d.c[i];
+      if (i >= 50) {
+        if (e20[i] > e50[i] && cl > e50[i]) bullTrend[i] = 1;
+        if (e20[i] < e50[i] && cl < e50[i]) bearTrend[i] = 1;
+      }
+      var bEv = bosAt[i];
+      if (bEv) {
+        if (bEv.kind === "BOS") { if (bEv.dir === "bull") lastBosBullI = i; else lastBosBearI = i; }
+        else { if (bEv.dir === "bull") lastChochBullI = i; else lastChochBearI = i; }
+      }
+      if (i - lastBosBullI <= 12) recentBosBull[i] = 1;
+      if (i - lastBosBearI <= 12) recentBosBear[i] = 1;
+      if (i - lastChochBullI <= 6) recentChochBull[i] = 1;
+      if (i - lastChochBearI <= 6) recentChochBear[i] = 1;
+
+      var sEv = sweepAt[i];
+      if (sEv) { if (sEv.dir === "bull") lastSwBullI = i; else lastSwBearI = i; }
+      if (i - lastSwBullI <= 5) recentSweepBull[i] = 1;
+      if (i - lastSwBearI <= 5) recentSweepBear[i] = 1;
+
+      if (obAddedAt[i]) liveObs = liveObs.concat(obAddedAt[i]);
+      if (fvgAddedAt[i]) liveFvgs = liveFvgs.concat(fvgAddedAt[i]);
+      // Maintain only un-broken active OBs/FVGs up to bar i
+      for (var o = liveObs.length - 1; o >= 0; o--) {
+        var oz = liveObs[o];
+        if ((oz.dir === "bull" && cl < oz.low) || (oz.dir === "bear" && cl > oz.high) || i - oz.i > 120) {
+          liveObs.splice(o, 1);
+        } else {
+          if (oz.dir === "bull" && d.l[i] <= oz.high + a * 0.25 && cl >= oz.low) nearObBull[i] = 1;
+          if (oz.dir === "bear" && d.h[i] >= oz.low - a * 0.25 && cl <= oz.high) nearObBear[i] = 1;
+        }
+      }
+      for (var f = liveFvgs.length - 1; f >= 0; f--) {
+        var fz = liveFvgs[f];
+        if ((fz.dir === "bull" && cl < fz.low) || (fz.dir === "bear" && cl > fz.high) || i - fz.i > 80) {
+          liveFvgs.splice(f, 1);
+        } else {
+          if (fz.dir === "bull" && d.l[i] <= fz.high + a * 0.15 && cl >= fz.low) nearFvgBull[i] = 1;
+          if (fz.dir === "bear" && d.h[i] >= fz.low - a * 0.15 && cl <= fz.high) nearFvgBear[i] = 1;
+        }
+      }
+
+      // Causal 40-bar range Discount / Premium
+      if (i >= 40) {
+        var rH = -Infinity, rL = Infinity;
+        for (var q = i - 40; q <= i; q++) { if (d.h[q] > rH) rH = d.h[q]; if (d.l[q] < rL) rL = d.l[q]; }
+        if (rH > rL) {
+          var pos = (cl - rL) / (rH - rL);
+          if (pos <= 0.45) inDiscount[i] = 1;
+          if (pos >= 0.55) inPremium[i] = 1;
+        }
+      }
+
+      // London (07:00-10:00 UTC) or NY (12:00-15:00 UTC) Kill Zone
+      var utcMin = Math.floor((d.t[i] % 86400) / 60);
+      if ((utcMin >= 420 && utcMin < 600) || (utcMin >= 720 && utcMin < 900)) inKz[i] = 1;
+
+      if (isFinite(rsi[i])) {
+        if (rsi[i] >= 42 && rsi[i] <= 66 && (i > 0 && rsi[i] >= rsi[i - 1])) rsiBull[i] = 1;
+        if (rsi[i] >= 34 && rsi[i] <= 58 && (i > 0 && rsi[i] <= rsi[i - 1])) rsiBear[i] = 1;
+      }
+
+      volSum += d.v[i];
+      if (i >= 20) {
+        volSum -= d.v[i - 20];
+        var avgV = volSum / 20;
+        if (avgV > 0 && d.v[i] >= avgV * 1.3) volSpike[i] = 1;
+      }
+    }
+
+    return {
+      atr: atr, bullTrend: bullTrend, bearTrend: bearTrend,
+      recentBosBull: recentBosBull, recentBosBear: recentBosBear,
+      recentChochBull: recentChochBull, recentChochBear: recentChochBear,
+      recentSweepBull: recentSweepBull, recentSweepBear: recentSweepBear,
+      nearObBull: nearObBull, nearObBear: nearObBear,
+      nearFvgBull: nearFvgBull, nearFvgBear: nearFvgBear,
+      inDiscount: inDiscount, inPremium: inPremium,
+      inKz: inKz, rsiBull: rsiBull, rsiBear: rsiBear, volSpike: volSpike
+    };
+  }
+
+  function stratSignalAt(strat, feat, i) {
+    if (!strat || strat.kind !== "rule" || !Array.isArray(strat.blocks) || !strat.blocks.length) return 0;
+    function checkDir(side) {
+      var isBull = side === 1;
+      for (var b = 0; b < strat.blocks.length; b++) {
+        var blk = strat.blocks[b];
+        if (blk === "trend_ema" && !(isBull ? feat.bullTrend[i] : feat.bearTrend[i])) return false;
+        if (blk === "bos" && !(isBull ? feat.recentBosBull[i] : feat.recentBosBear[i])) return false;
+        if (blk === "choch" && !(isBull ? feat.recentChochBull[i] : feat.recentChochBear[i])) return false;
+        if (blk === "sweep" && !(isBull ? feat.recentSweepBull[i] : feat.recentSweepBear[i])) return false;
+        if (blk === "ob" && !(isBull ? (feat.nearObBull[i] || feat.nearFvgBull[i]) : (feat.nearObBear[i] || feat.nearFvgBear[i]))) return false;
+        if (blk === "fvg" && !(isBull ? feat.nearFvgBull[i] : feat.nearFvgBear[i])) return false;
+        if (blk === "ote" && !(isBull ? feat.inDiscount[i] : feat.inPremium[i])) return false;
+        if (blk === "kz" && !feat.inKz[i]) return false;
+        if (blk === "rsi" && !(isBull ? feat.rsiBull[i] : feat.rsiBear[i])) return false;
+        if (blk === "vol" && !feat.volSpike[i]) return false;
+      }
+      return true;
+    }
+    var allowL = strat.dir !== "short", allowS = strat.dir !== "long";
+    if (allowL && checkDir(1)) return 1;
+    if (allowS && checkDir(-1)) return -1;
+    return 0;
+  }
+
+  function stratSummarizeTrades(trades) {
+    var n = trades.length;
+    if (!n) return { trades: 0, winRate: 0, expR: 0, pf: 0, maxDdR: 0, netR: 0 };
+    var wins = 0, grossWin = 0, grossLoss = 0, eq = 0, peak = 0, maxDd = 0;
+    for (var i = 0; i < n; i++) {
+      var r = trades[i].r;
+      if (r > 0) { wins++; grossWin += r; } else { grossLoss += Math.abs(r); }
+      eq += r;
+      if (eq > peak) peak = eq;
+      if (peak - eq > maxDd) maxDd = peak - eq;
+    }
+    var pf = grossLoss > 0 ? (grossWin / grossLoss) : (grossWin > 0 ? 99 : 0);
+    return {
+      trades: n,
+      winRate: Number((wins / n * 100).toFixed(1)),
+      expR: Number((eq / n).toFixed(2)),
+      pf: Number(Math.min(99, pf).toFixed(2)),
+      maxDdR: Number(maxDd.toFixed(2)),
+      netR: Number(eq.toFixed(2))
+    };
+  }
+
+  // Real historical backtest on Binance Futures klines (1000 candles, 70% IS / 30% OOS, 0.08% round-trip fee, no lookahead)
+  var stratKlineCache = {};
+  async function runStrategyBacktest(strat, sym, tf) {
+    var ck = sym + "|" + tf;
+    var cached = stratKlineCache[ck];
+    var d = null;
+    if (cached && Date.now() - cached.ts < 180000) {
+      d = cached.d;
+    } else {
+      try {
+        var r = await fetch("https://fapi.binance.com/fapi/v1/klines?symbol=" + encodeURIComponent(sym) + "&interval=" + encodeURIComponent(tf) + "&limit=1000");
+        if (r.ok) {
+          var rows = await r.json();
+          d = { t: [], o: [], h: [], l: [], c: [], v: [] };
+          rows.forEach(function (k) {
+            d.t.push(k[0] / 1000); d.o.push(+k[1]); d.h.push(+k[2]); d.l.push(+k[3]); d.c.push(+k[4]); d.v.push(+k[5]);
+          });
+          stratKlineCache[ck] = { ts: Date.now(), d: d };
+        }
+      } catch (e) {}
+    }
+    var usedTf = tf;
+    if (!d) {
+      var cc = getCandles();
+      if (cc && getSymbol() === sym && pnVisibleN(cc) >= 120) {
+        d = pnSliceCandles(cc, pnVisibleN(cc));
+        usedTf = getActiveTf() + " (grafik)";
+      } else {
+        throw new Error("Geçmiş mum verisi alınamadı");
+      }
+    }
+    var n = d.c.length;
+    if (n < 120) throw new Error("Yetersiz mum (" + n + ")");
+    var feat = stratBuildFeatures(d);
+    var slMult = Math.max(0.4, Math.min(4.0, Number(strat.slAtr) || 1.2));
+    var tpR = Math.max(0.8, Math.min(6.0, Number(strat.tpR) || 2.0));
+    var feeRoundTrip = 0.0008; // 0.04% entry + 0.04% exit Binance Futures taker
+    var splitIdx = Math.floor(n * 0.70);
+    var allTrades = [], isTrades = [], oosTrades = [];
+
+    var i = 55;
+    while (i < n - 3) {
+      var sig = stratSignalAt(strat, feat, i);
+      if (!sig) { i++; continue; }
+      var a = feat.atr[i];
+      if (!isFinite(a) || a <= 0) { i++; continue; }
+      // Enter at next bar's open (strict zero-lookahead)
+      var entryIdx = i + 1;
+      var entry = d.o[entryIdx];
+      var risk = a * slMult;
+      if (!(risk > 0) || !(entry > 0)) { i++; continue; }
+      var sl = sig === 1 ? (entry - risk) : (entry + risk);
+      var tp = sig === 1 ? (entry + risk * tpR) : (entry - risk * tpR);
+      var feeR = (feeRoundTrip * entry) / risk;
+
+      var exitR = null, exitIdx = Math.min(n - 1, entryIdx + 48);
+      for (var j = entryIdx; j <= Math.min(n - 1, entryIdx + 48); j++) {
+        var hitSl = sig === 1 ? (d.l[j] <= sl) : (d.h[j] >= sl);
+        var hitTp = sig === 1 ? (d.h[j] >= tp) : (d.l[j] <= tp);
+        // Conservative tie-breaker: if both hit in same candle, assume SL first
+        if (hitSl) { exitR = -1.0 - feeR; exitIdx = j; break; }
+        if (hitTp) { exitR = tpR - feeR; exitIdx = j; break; }
+      }
+      if (exitR === null) {
+        var closeP = d.c[exitIdx];
+        exitR = ((closeP - entry) * sig) / risk - feeR;
+      }
+      var trObj = { entryIdx: entryIdx, exitIdx: exitIdx, dir: sig, r: exitR };
+      allTrades.push(trObj);
+      if (entryIdx < splitIdx) isTrades.push(trObj); else oosTrades.push(trObj);
+      i = exitIdx + 1; // no overlapping positions
+    }
+
+    var res = {
+      id: strat.id,
+      sym: sym,
+      tf: usedTf,
+      candles: n,
+      testedAt: nowTsiClock().slice(0, 5),
+      full: stratSummarizeTrades(allTrades),
+      is: stratSummarizeTrades(isTrades),
+      oos: stratSummarizeTrades(oosTrades),
+      lowSample: allTrades.length < 20 || oosTrades.length < 8
+    };
+    stratResults[strat.id + "|" + sym + "|" + tf] = res;
+    saveStratResults(stratResults);
+    return res;
+  }
+
+  // Evaluate which strategies in the library are currently firing on the latest closed chart candle
+  var activeStratCache = { key: "", list: [] };
+  function getActiveStrategiesNow() {
+    var c = getCandles();
+    if (!c) return [];
+    var n = pnVisibleN(c);
+    if (n < 60) return [];
+    var sym = getSymbol(), tf = getActiveTf();
+    var key = sym + "|" + tf + "|" + n + "|" + c.t[n - 1] + "|" + stratList.length;
+    if (key === activeStratCache.key) return activeStratCache.list;
+    var sliceN = Math.min(n, 260);
+    var d = pnSliceCandles(c, n);
+    if (n > sliceN) {
+      ["t", "o", "h", "l", "c", "v"].forEach(function (k) { d[k] = d[k].slice(n - sliceN); });
+    }
+    var feat = stratBuildFeatures(d);
+    var lastClosed = d.c.length - 2; // closed candle, zero repaint
+    var hits = [];
+    stratList.forEach(function (st) {
+      if (st.kind === "ob_forward") {
+        if (Math.abs(obIntelState.score) >= 24) {
+          hits.push({ strat: st, dir: obIntelState.score > 0 ? 1 : -1, bt: null, forward: true });
+        }
+        return;
+      }
+      var sig = stratSignalAt(st, feat, lastClosed);
+      if (sig) {
+        var bt = stratResults[st.id + "|" + sym + "|" + tf] || stratResults[st.id + "|" + sym + "|" + stratBtTf] || null;
+        hits.push({ strat: st, dir: sig, bt: bt, forward: false });
+      }
+    });
+    activeStratCache = { key: key, list: hits };
+    return hits;
+  }
+
+  function renderStratTabHtml() {
+    var sym = getSymbol();
+    var tfOpts = ["5m", "15m", "1h", "4h"].map(function (t) {
+      return "<option value='" + t + "'" + (stratBtTf === t ? " selected" : "") + ">" + t + "</option>";
+    }).join("");
+    var builderHtml = stratShowBuilder ? (
+      "<div class='stx-st-builder'>" +
+      "<input type='text' data-st-name placeholder='Strateji adı (örn. Sweep + OTE)' maxlength='50' />" +
+      "<div class='stx-st-b2'>" +
+      "<select data-st-dir><option value='both'>Long + Short</option><option value='long'>Sadece Long</option><option value='short'>Sadece Short</option></select>" +
+      "<label>SL <input type='number' data-st-sl value='1.2' min='0.5' max='3.5' step='0.1' /> ATR</label>" +
+      "<label>TP <input type='number' data-st-tp value='2.0' min='1.0' max='5.0' step='0.2' /> R</label>" +
+      "</div>" +
+      "<div class='stx-st-blks'>" + STRAT_BLOCKS.map(function (b) {
+        return "<label><input type='checkbox' data-st-blk='" + b.id + "' /> " + pnEsc(b.label) + "</label>";
+      }).join("") + "</div>" +
+      "<div class='stx-st-bacts'><button type='button' class='stx-zn-primary' data-st-create>Kaydet</button>" +
+      "<button type='button' class='stx-zn-mini' data-st-cancel>Vazgeç</button></div></div>"
+    ) : "";
+
+    var cardsHtml = stratList.map(function (st) {
+      if (st.kind === "ob_forward") {
+        var fwd = obFwdRecords.filter(function (r) { return r.sym === sym; });
+        var done15 = fwd.filter(function (r) { return r.res15 !== null; });
+        var wins15 = done15.filter(function (r) { return r.res15 > 0; }).length;
+        var fwdInfo = fwd.length
+          ? (fwd.length + " gözlem kaydı · 15dk sonuçlanan: " + done15.length + (done15.length ? (" (%" + Math.round(wins15 / done15.length * 100) + " yön doğru)") : ""))
+          : "0 kayıt · uygulama açıkken güçlü OB sinyalleri otomatik kaydedilir.";
+        return "<div class='stx-st-card'>" +
+          "<div class='stx-st-ch'><b>" + pnEsc(st.name) + "</b><span class='stx-st-badge warn'>İleri Gözlem</span></div>" +
+          "<div class='stx-st-desc'>" + pnEsc(st.desc) + "</div>" +
+          "<div class='stx-st-fwd'>" + pnEsc(fwdInfo) + "</div></div>";
+      }
+      var res = stratResults[st.id + "|" + sym + "|" + stratBtTf];
+      var running = stratRunningId === st.id;
+      var resHtml = "";
+      if (res) {
+        var f = res.full, o = res.oos;
+        resHtml = "<div class='stx-st-res'>" +
+          "<div><span>Toplam (" + res.candles + " mum):</span> <b>" + f.trades + " işlem · %" + f.winRate + " · Ort " + (f.expR >= 0 ? "+" : "") + f.expR + "R · PF " + f.pf + " · DD " + f.maxDdR + "R</b></div>" +
+          "<div><span>Test (OOS %30):</span> <b style='color:" + (o.expR > 0 ? "#34d399" : "#f472b6") + "'>" + o.trades + " işlem · %" + o.winRate + " · Ort " + (o.expR >= 0 ? "+" : "") + o.expR + "R · PF " + o.pf + "</b></div>" +
+          (res.lowSample ? "<div class='stx-st-warn'>⚠ Az işlem — istatistiksel olarak güvenilmez.</div>" : "") +
+          "</div>";
+      }
+      var blks = (st.blocks || []).map(function (b) { return "<span class='stx-st-chip'>" + pnEsc(b) + "</span>"; }).join("");
+      return "<div class='stx-st-card'>" +
+        "<div class='stx-st-ch'><b>" + pnEsc(st.name) + "</b>" +
+        "<span class='stx-st-cacts'>" +
+        "<button type='button' class='stx-zn-mini' data-st-run='" + pnEsc(st.id) + "'" + (running ? " disabled" : "") + ">" + (running ? "Test…" : "Test Et") + "</button>" +
+        (!st.builtin ? "<button type='button' class='stx-zn-mini del' data-st-del='" + pnEsc(st.id) + "'>Sil</button>" : "") +
+        "</span></div>" +
+        "<div class='stx-st-desc'>" + pnEsc(st.desc || ("SL " + st.slAtr + " ATR · TP " + st.tpR + "R")) + "</div>" +
+        "<div class='stx-st-chips'>" + blks + "</div>" + resHtml + "</div>";
+    }).join("");
+
+    return "<div class='stx-st-bar'>" +
+      "<label>Test TF <select data-st-tf>" + tfOpts + "</select></label>" +
+      "<button type='button' class='stx-zn-mini' data-st-runall>Hepsini Test Et</button>" +
+      "<button type='button' class='stx-zn-primary' data-st-new>+ Yeni Strateji</button>" +
+      "</div>" + builderHtml +
+      "<div class='stx-st-list'>" + cardsHtml + "</div>" +
+      "<div class='stx-ob-foot'>1000 gerçek Binance mumu · %0.08 komisyon dahil · lookahead yok · 70/30 IS/OOS · gerçek emir yok.</div>";
+  }
+
+  function bindStratEvents(body) {
+    var tfSel = body.querySelector("[data-st-tf]");
+    if (tfSel) tfSel.addEventListener("change", function () { stratBtTf = tfSel.value; renderApCard(); });
+    var newBtn = body.querySelector("[data-st-new]");
+    if (newBtn) newBtn.addEventListener("click", function () { stratShowBuilder = !stratShowBuilder; renderApCard(); });
+    var cancelBtn = body.querySelector("[data-st-cancel]");
+    if (cancelBtn) cancelBtn.addEventListener("click", function () { stratShowBuilder = false; renderApCard(); });
+    var createBtn = body.querySelector("[data-st-create]");
+    if (createBtn) createBtn.addEventListener("click", function () {
+      var name = (body.querySelector("[data-st-name]").value || "").trim();
+      var dir = body.querySelector("[data-st-dir]").value;
+      var sl = parseFloat(body.querySelector("[data-st-sl]").value) || 1.2;
+      var tp = parseFloat(body.querySelector("[data-st-tp]").value) || 2.0;
+      var blks = [];
+      body.querySelectorAll("[data-st-blk]:checked").forEach(function (c) { blks.push(c.getAttribute("data-st-blk")); });
+      if (!name || !blks.length) return;
+      stratList.push({
+        id: "u_" + Date.now().toString(36),
+        name: name,
+        desc: "SL " + sl + " ATR · TP " + tp + "R · " + dir,
+        kind: "rule",
+        dir: dir,
+        blocks: blks,
+        slAtr: sl,
+        tpR: tp,
+        builtin: false
+      });
+      saveStrategies(stratList);
+      stratShowBuilder = false;
+      renderApCard();
+    });
+    body.querySelectorAll("[data-st-del]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-st-del");
+        stratList = stratList.filter(function (x) { return x.id !== id; });
+        saveStrategies(stratList);
+        renderApCard();
+      });
+    });
+    body.querySelectorAll("[data-st-run]").forEach(function (b) {
+      b.addEventListener("click", async function () {
+        var id = b.getAttribute("data-st-run");
+        var st = stratList.filter(function (x) { return x.id === id; })[0];
+        if (!st || stratRunningId) return;
+        stratRunningId = id; renderApCard();
+        try { await runStrategyBacktest(st, getSymbol(), stratBtTf); } catch (e) {}
+        stratRunningId = null; renderApCard();
+      });
+    });
+    var runAll = body.querySelector("[data-st-runall]");
+    if (runAll) runAll.addEventListener("click", async function () {
+      if (stratRunningId) return;
+      var sym = getSymbol();
+      for (var i = 0; i < stratList.length; i++) {
+        if (stratList[i].kind !== "rule") continue;
+        stratRunningId = stratList[i].id; renderApCard();
+        try { await runStrategyBacktest(stratList[i], sym, stratBtTf); } catch (e) {}
+      }
+      stratRunningId = null; renderApCard();
+    });
+  }
+
   var pnLastSym = "";
   function ensurePanels() {
     var tbFeat = document.querySelector(".tb-features") || document.querySelector("header.toolbar");
@@ -3854,6 +5234,7 @@
     ensureTrendPanel(tbFeat);
     ensureReversalUi(tbFeat, chartEl);
     ensureHizPanel(tbFeat);
+    ensureIctPaUi(chartEl);
     pnLastSym = getSymbol();
     return true;
   }
@@ -3865,6 +5246,9 @@
       obOnSymbol();
       if (znUi) { znUi.setSym(); znResetForm(); znRenderList(true); }
       if (trUi) trUi.setSym();
+      ictPaKey = "";
+      obResetIntel(s);
+      obSyncBgPolling();
       if (hzUi) { hzUi.setSym(); hzLastSig = ""; var hi = hzUi.panel.querySelector('[data-hz-target]'); if (hi) hi.value = hzCustom[s] ? String(hzCustom[s]) : ''; hzRender(); }
       rvKey = "";
     }
@@ -3909,6 +5293,13 @@
       zones: function () { return znFor(getSymbol()); },
       trend: function () { return trResult; },
       hiz: function () { return hzCompute(); },
+      obIntel: function () { return obIntelState; },
+      ictPa: function () { return { cfg: ictPaCfg, concepts: ICT_PA_CONCEPTS.map(function (c) { return c.id; }), active: ictToggleActive(), last: ictPaCache }; },
+      strategies: function () { return { list: stratList, results: stratResults, forward: obFwdRecords, activeNow: getActiveStrategiesNow() }; },
+      runBacktest: function (id, sym, tf) {
+        var st = stratList.filter(function (x) { return x.id === id; })[0];
+        return st ? runStrategyBacktest(st, sym || getSymbol(), tf || stratBtTf) : Promise.reject(new Error("not found"));
+      },
       reversals: function () { rvCompute(); return { on: rvCfg.on, sens: rvCfg.sens, markers: rvMarkers }; },
       testLiqAlarm: function () {
         var snap = computeLiqSnapshot();
