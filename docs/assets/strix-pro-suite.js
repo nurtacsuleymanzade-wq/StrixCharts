@@ -2195,6 +2195,7 @@
     drawManualZones();
     drawReversals();
     drawIctPa();
+    if (window.__STRIX_NZ_DRAW__) window.__STRIX_NZ_DRAW__();
     requestAnimationFrame(loop);
   }
 
@@ -5262,31 +5263,33 @@
 
   var pnLastSym = "";
 
-  // ================================================================== 15. VOLUME PROFILE ZONES & EMPIRICAL PROBABILITIES (reworked Bölgeler panel)
+  // ================================================================== 15. VOLUME PROFILE ZONES, BUSINESS/OVERLAP ZONES & EMPIRICAL PROBABILITIES (reworked Bölgeler panel)
   var VP_LS = "strix_vp_zones_v1";
   var VP_LAYERS = [
-    { id: "poc",    label: "POC",               col: "#facc15", desc: "En yüksek hacimli fiyat seviyesi" },
-    { id: "vah",    label: "VAH",               col: "#f472b6", desc: "Value Area üst sınırı (%70 hacim)" },
-    { id: "val",    label: "VAL",               col: "#34d399", desc: "Value Area alt sınırı (%70 hacim)" },
-    { id: "va",     label: "Value Area (VA)",   col: "#60a5fa", desc: "%70 hacmin oluştuğu ana değer bandı" },
-    { id: "hvn",    label: "HVN",               col: "#38bdf8", desc: "Yüksek hacimli düğümler (fiyatı tutan)" },
-    { id: "lvn",    label: "LVN",               col: "#a855f7", desc: "Düşük hacimli boşluklar (hızlı geçiş)" },
-    { id: "pd",     label: "Premium / Discount",col: "#fb923c", desc: "Dönem aralığının %50 üstü pahalı, altı ucuz" },
-    { id: "prev",   label: "Önceki Gün (PDH/PDL/dPOC)", col: "#94a3b8", desc: "Önceki UTC günün tepe, dip ve POC seviyesi" }
+    { id: "poc",      label: "POC",                         col: "#facc15", desc: "En yüksek hacimli fiyat seviyesi" },
+    { id: "vah",      label: "VAH",                         col: "#f472b6", desc: "Value Area üst sınırı (%70 hacim)" },
+    { id: "val",      label: "VAL",                         col: "#34d399", desc: "Value Area alt sınırı (%70 hacim)" },
+    { id: "va",       label: "Value Area (VA)",             col: "#60a5fa", desc: "%70 hacmin oluştuğu ana değer bandı" },
+    { id: "hvn",      label: "HVN",                         col: "#38bdf8", desc: "Yüksek hacimli düğümler (fiyatı tutan)" },
+    { id: "lvn",      label: "LVN",                         col: "#a855f7", desc: "Düşük hacimli boşluklar (hızlı geçiş)" },
+    { id: "bz_ziya",  label: "Business Zone (Ziya)",        col: "#14b8a6", desc: "VAL–en yakın LVN ve VAH–en yakın LVN arası; temas edilmemiş bölgeler daha güçlü" },
+    { id: "bz_nihat", label: "Business Zone (Nihat)",       col: "#f59e0b", desc: "Yüksek hacimli bölgenin başladığı ve bittiği üst/alt kenar bantları" },
+    { id: "overlap",  label: "Overlap Zone (Çok Günlü)",    col: "#ec4899", desc: "Son 5 günün Business Zone, VAH, VAL ve POC bölgelerinin üst üste geldiği alanlar" },
+    { id: "pd",       label: "Premium / Discount",          col: "#fb923c", desc: "Dönem aralığının %50 üstü pahalı, altı ucuz" },
+    { id: "prev",     label: "Önceki Gün (PDH/PDL/dPOC)",   col: "#94a3b8", desc: "Önceki UTC günün tepe, dip ve POC seviyesi" }
   ];
   var vpDef = { period: "prev_day" };
   VP_LAYERS.forEach(function (l) { vpDef[l.id] = false; }); // ALL OFF by default until user ticks!
   var vpCfg = pnLoad(VP_LS, vpDef);
   var vpCanvas = null;
-  var vpHistCache = {}; // sym -> { ts, candles1h, days }
-  var vpProfCache = {}; // sym|period -> { ts, prof, prevDay, source }
-  var vpProbCache = {}; // sym|stateKey -> { ts, res }
+  var vpHistCache = {}; // sym -> { ts, bars, days }
+  var vpProfCache = {}; // sym|period -> { ts, prof, prevDay, overlaps, source, hist }
+  var vpProbCache = {}; // sym|period|stateKey|relBucket -> res
   var vpBusy = {};
   var vpRenderSig = "";
 
   function vpSave() { pnSave(VP_LS, vpCfg); }
 
-  // Build volume profile from array of candles [{t,o,h,l,c,v}]
   function vpBuildFromCandles(bars, binCount) {
     if (!bars || !bars.length) return null;
     var lo = Infinity, hi = -Infinity, totVol = 0;
@@ -5310,7 +5313,7 @@
     return vpExtractLevels(bins, lo, step, hi, totVol);
   }
 
-  // Extract POC, VAH, VAL, HVN, LVN, EQ from volume bins
+  // Extract POC, VAH, VAL, HVN, LVN, EQ, Business Zones (Ziya & Nihat) from volume bins
   function vpExtractLevels(bins, lo, step, hi, totVol) {
     var nb = bins.length;
     var pocIdx = 0, maxV = -1;
@@ -5318,7 +5321,6 @@
       if (bins[i] > maxV) { maxV = bins[i]; pocIdx = i; }
     }
     var poc = lo + (pocIdx + 0.5) * step;
-    // Standard 70% Value Area expansion from POC
     var vaVol = bins[pocIdx], target = totVol * 0.70;
     var up = pocIdx, dn = pocIdx;
     while (vaVol < target && (up < nb - 1 || dn > 0)) {
@@ -5331,7 +5333,6 @@
     var vah = lo + (up + 1) * step;
     var val = lo + dn * step;
 
-    // Smooth bins (3-bin kernel) to find clean HVN peaks and LVN troughs
     var sm = new Float64Array(nb);
     var sumSm = 0;
     for (var s = 0; s < nb; s++) {
@@ -5348,21 +5349,156 @@
         if (Math.abs(pH - poc) > step * 1.8) hvns.push({ price: pH, low: lo + j * step, high: lo + (j + 1) * step, vol: sm[j] });
       }
       if (sm[j] < sm[j - 1] && sm[j] <= sm[j + 1] && sm[j] <= avgV * 0.55) {
-        lvns.push({ price: lo + (j + 0.5) * step, low: lo + j * step, high: lo + (j + 1) * step, vol: sm[j] });
+        lvns.push({ price: lo + (j + 0.5) * step, low: lo + j * step, high: lo + (j + 1) * step, vol: sm[j], idx: j });
       }
     }
     hvns.sort(function (a, b) { return b.vol - a.vol; });
     lvns.sort(function (a, b) { return a.vol - b.vol; });
+
+    // Business Zone (Ziya — ziya-baysal-giris-stop.md 2.5):
+    // VAL to nearest LVN below/adjacent to VAL; mirrored at VAH to nearest LVN above/adjacent to VAH.
+    var ziyaLower = null, ziyaUpper = null;
+    var bestLoDist = Infinity, bestLoP = null;
+    var bestHiDist = Infinity, bestHiP = null;
+    for (var li = 0; li < lvns.length; li++) {
+      var lp = lvns[li].price;
+      if (lp < val && (val - lp) < bestLoDist) { bestLoDist = val - lp; bestLoP = lp; }
+      if (lp > vah && (lp - vah) < bestHiDist) { bestHiDist = lp - vah; bestHiP = lp; }
+    }
+    if (bestLoP === null && dn > 1) {
+      var minIdxL = 0, minVL = Infinity;
+      for (var kL = 0; kL < dn; kL++) if (sm[kL] < minVL) { minVL = sm[kL]; minIdxL = kL; }
+      bestLoP = lo + (minIdxL + 0.5) * step;
+    }
+    if (bestHiP === null && up < nb - 2) {
+      var minIdxH = nb - 1, minVH = Infinity;
+      for (var kH = up + 1; kH < nb; kH++) if (sm[kH] < minVH) { minVH = sm[kH]; minIdxH = kH; }
+      bestHiP = lo + (minIdxH + 0.5) * step;
+    }
+    if (bestLoP !== null && val - bestLoP > step * 0.25) {
+      ziyaLower = { low: bestLoP, high: val, mid: (bestLoP + val) / 2, side: "lower", untouched: true };
+    }
+    if (bestHiP !== null && bestHiP - vah > step * 0.25) {
+      ziyaUpper = { low: vah, high: bestHiP, mid: (vah + bestHiP) / 2, side: "upper", untouched: true };
+    }
+
+    // Business Zone (Nihat — nihat-taghizadeh-giris-stop.md 3.2):
+    // Upper and lower transition edges where high-volume regions begin and end (edge bands, not single points).
+    var bzNihat = [];
+    var hvThresh = avgV * 1.12;
+    var inHv = false, regStart = -1;
+    var regions = [];
+    for (var ni = 0; ni < nb; ni++) {
+      if (sm[ni] >= hvThresh && !inHv) { inHv = true; regStart = ni; }
+      else if ((sm[ni] < hvThresh || ni === nb - 1) && inHv) {
+        var regEnd = sm[ni] >= hvThresh ? ni : (ni - 1);
+        if (regEnd - regStart >= 2) regions.push([regStart, regEnd]);
+        inHv = false;
+      }
+    }
+    regions.sort(function (a, b) { return (b[1] - b[0]) - (a[1] - a[0]); });
+    regions.slice(0, 2).forEach(function (reg, rIdx) {
+      var eLo = Math.max(lo, lo + (reg[0] - 0.6) * step);
+      var eLoHi = lo + (reg[0] + 0.8) * step;
+      var eHiLo = lo + (reg[1] + 0.2) * step;
+      var eHi = Math.min(hi, lo + (reg[1] + 1.6) * step);
+      bzNihat.push({ low: eLo, high: eLoHi, mid: (eLo + eLoHi) / 2, label: "Nihat Alt Kenar" + (rIdx ? " #" + (rIdx + 1) : "") });
+      bzNihat.push({ low: eHiLo, high: eHi, mid: (eHiLo + eHi) / 2, label: "Nihat Üst Kenar" + (rIdx ? " #" + (rIdx + 1) : "") });
+    });
+
     return {
       high: hi, low: lo, eq: (hi + lo) / 2,
       poc: poc, vah: vah, val: val,
       hvns: hvns.slice(0, 3),
       lvns: lvns.slice(0, 2),
+      bzZiya: { lower: ziyaLower, upper: ziyaUpper },
+      bzNihat: bzNihat,
       step: step, totVol: totVol
     };
   }
 
-  // Try real tick-level volume-at-price from local /api/profiles first
+  // Mark whether Ziya Business Zones have been touched by subsequent candles
+  function vpCheckZiyaUntouched(prof, afterBars) {
+    if (!prof || !prof.bzZiya || !afterBars || !afterBars.length) return;
+    ["lower", "upper"].forEach(function (side) {
+      var z = prof.bzZiya[side];
+      if (!z) return;
+      z.untouched = true;
+      for (var i = 0; i < afterBars.length; i++) {
+        if (afterBars[i].h >= z.low && afterBars[i].l <= z.high) { z.untouched = false; break; }
+      }
+    });
+  }
+
+  // Overlap Zones (nihat-taghizadeh-giris-stop.md 3.3):
+  // Multi-day confluence of Business Zones, VAH, VAL, and POC across the last 5 completed UTC days
+  function vpComputeOverlaps(hist, todayUtc) {
+    if (!hist || !hist.days || hist.days.order.length < 3) return [];
+    var pastDays = hist.days.order.filter(function (d) { return d < todayUtc; }).slice(-5);
+    if (pastDays.length < 2) return [];
+    var bands = [];
+    var minP = Infinity, maxP = -Infinity;
+    for (var i = 0; i < pastDays.length; i++) {
+      var d = pastDays[i];
+      var bars = hist.days.map[d];
+      if (!bars || bars.length < 12) continue;
+      var pr = vpBuildFromCandles(bars, 36);
+      if (!pr) continue;
+      var tag = "G-" + (pastDays.length - i);
+      var tol = Math.max(pr.step * 0.6, pr.poc * 0.0012);
+      function addB(lo, hi, lbl) {
+        if (!(hi > lo)) return;
+        if (lo < minP) minP = lo;
+        if (hi > maxP) maxP = hi;
+        bands.push({ day: d, low: lo, high: hi, label: tag + " " + lbl });
+      }
+      addB(pr.poc - tol, pr.poc + tol, "POC");
+      addB(pr.vah - tol, pr.vah + tol, "VAH");
+      addB(pr.val - tol, pr.val + tol, "VAL");
+      if (pr.bzZiya.lower) addB(pr.bzZiya.lower.low, pr.bzZiya.lower.high, "BZ↓");
+      if (pr.bzZiya.upper) addB(pr.bzZiya.upper.low, pr.bzZiya.upper.high, "BZ↑");
+      pr.bzNihat.slice(0, 2).forEach(function (nz) { addB(nz.low, nz.high, "Kenar"); });
+    }
+    if (!(maxP > minP) || bands.length < 4) return [];
+    var gridN = 96, gStep = (maxP - minP) / gridN;
+    var daySets = new Array(gridN);
+    var lblSets = new Array(gridN);
+    for (var g = 0; g < gridN; g++) { daySets[g] = {}; lblSets[g] = []; }
+    for (var b = 0; b < bands.length; b++) {
+      var bd = bands[b];
+      var i0 = Math.max(0, Math.min(gridN - 1, Math.floor((bd.low - minP) / gStep)));
+      var i1 = Math.max(0, Math.min(gridN - 1, Math.floor((bd.high - minP) / gStep)));
+      for (var k = i0; k <= i1; k++) {
+        daySets[k][bd.day] = 1;
+        if (lblSets[k].length < 4 && lblSets[k].indexOf(bd.label) < 0) lblSets[k].push(bd.label);
+      }
+    }
+    // Merge contiguous cells with >= 2 distinct days
+    var zones = [];
+    var cur = null;
+    for (var g2 = 0; g2 < gridN; g2++) {
+      var cnt = Object.keys(daySets[g2]).length;
+      if (cnt >= 2) {
+        var cLo = minP + g2 * gStep, cHi = cLo + gStep;
+        if (!cur) cur = { low: cLo, high: cHi, maxDays: cnt, labels: lblSets[g2].slice() };
+        else {
+          cur.high = cHi;
+          if (cnt > cur.maxDays) cur.maxDays = cnt;
+          lblSets[g2].forEach(function (l) { if (cur.labels.length < 5 && cur.labels.indexOf(l) < 0) cur.labels.push(l); });
+        }
+      } else if (cur) {
+        cur.mid = (cur.low + cur.high) / 2;
+        zones.push(cur);
+        cur = null;
+      }
+    }
+    if (cur) { cur.mid = (cur.low + cur.high) / 2; zones.push(cur); }
+    zones.sort(function (a, b) { return b.maxDays - a.maxDays; });
+    return zones.slice(0, 4);
+  }
+
+  // Real tick-level volume-at-price from /api/profiles (uses marketFetch for both localhost & live GitHub Pages!)
+  // Real server shape: { profiles: [{ from, to, row, r0, b: [...], s: [...] }] } where bin i covers [(r0+i)*row, (r0+i+1)*row)
   async function vpTryApiProfile(sym, fromSec, toSec, refPrice) {
     try {
       var meta = obMeta(sym);
@@ -5372,27 +5508,55 @@
       row = Number(row.toFixed(pnDecimals(tick)));
       var d0 = new Date(fromSec * 1000).toISOString().slice(0, 10);
       var d1 = new Date((toSec - 1) * 1000).toISOString().slice(0, 10);
-      var url = apiUrl("/api/profiles?symbol=" + encodeURIComponent(sym) + "&start=" + d0 + "&end=" + d1 + "&row=" + row + "&ranges=" + fromSec + "-" + toSec);
-      var r = await fetch(url);
-      if (!r.ok) return null;
+      var path = "/api/profiles?symbol=" + encodeURIComponent(sym) + "&start=" + d0 + "&end=" + d1 + "&row=" + row + "&ranges=" + fromSec + "-" + toSec;
+      var r = await marketFetch(path);
+      if (!r || !r.ok) return null;
       var j = await r.json();
       var p = j && Array.isArray(j.profiles) ? j.profiles[0] : null;
-      if (!p || !Array.isArray(p.prices) || p.prices.length < 6) return null;
-      var prices = p.prices, buys = p.buy || [], sells = p.sell || [];
-      var lo = prices[0], hi = prices[prices.length - 1] + row;
-      var nb = Math.min(60, prices.length);
+      if (!p || !Array.isArray(p.b) || p.b.length < 6 || !(p.row > 0)) return null;
+      var buys = p.b, sells = p.s || [];
+      var rawN = buys.length;
+      var lo = p.r0 * p.row;
+      var hi = (p.r0 + rawN) * p.row;
+      var nb = Math.min(64, rawN);
       var step = (hi - lo) / nb;
       var bins = new Float64Array(nb);
       var tot = 0;
-      for (var i = 0; i < prices.length; i++) {
+      for (var i = 0; i < rawN; i++) {
         var v = (Number(buys[i]) || 0) + (Number(sells[i]) || 0);
         if (!(v > 0)) continue;
-        var bi = Math.max(0, Math.min(nb - 1, Math.floor((prices[i] - lo) / step)));
+        var priceMid = (p.r0 + i + 0.5) * p.row;
+        var bi = Math.max(0, Math.min(nb - 1, Math.floor((priceMid - lo) / step)));
         bins[bi] += v; tot += v;
       }
       if (!(tot > 0)) return null;
       return vpExtractLevels(bins, lo, step, hi, tot);
     } catch (e) { return null; }
+  }
+
+  // Fallback 5m Binance candles for higher-resolution volume profile when /api/profiles is unavailable
+  async function vpFetch5mWindow(sym, fromSec, toSec) {
+    var all = [];
+    var endMs = toSec * 1000;
+    var startMs = fromSec * 1000;
+    for (var pg = 0; pg < 2; pg++) {
+      var url = "https://fapi.binance.com/fapi/v1/klines?symbol=" + encodeURIComponent(sym) +
+        "&interval=5m&limit=1000&startTime=" + startMs + "&endTime=" + endMs;
+      try {
+        var r = await fetch(url);
+        if (!r.ok) break;
+        var rows = await r.json();
+        if (!Array.isArray(rows) || !rows.length) break;
+        var chunk = rows.map(function (k) {
+          return { t: Math.floor(k[0] / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] };
+        });
+        all = chunk.concat(all);
+        if (rows.length < 990) break;
+        endMs = rows[0][0] - 1;
+        if (endMs <= startMs) break;
+      } catch (e) { break; }
+    }
+    return all.filter(function (b) { return b.t >= fromSec && b.t < toSec; });
   }
 
   // Paginated real Binance 1h history (3 pages x 1000 = ~3000 candles = ~125 days), cached per symbol
@@ -5404,8 +5568,7 @@
       if (ss) {
         var parsed = JSON.parse(ss);
         if (parsed && Date.now() - parsed.ts < 600000 && Array.isArray(parsed.bars) && parsed.bars.length > 500) {
-          var byDay = vpGroupByDay(parsed.bars);
-          var obj0 = { ts: parsed.ts, bars: parsed.bars, days: byDay };
+          var obj0 = { ts: parsed.ts, bars: parsed.bars, days: vpGroupByDay(parsed.bars) };
           vpHistCache[sym] = obj0;
           return obj0;
         }
@@ -5430,7 +5593,6 @@
       } catch (e) { break; }
     }
     if (all.length < 48) return null;
-    // Deduplicate & sort ascending
     var seen = {}, clean = [];
     for (var i = 0; i < all.length; i++) {
       if (!seen[all[i].t]) { seen[all[i].t] = 1; clean.push(all[i]); }
@@ -5452,29 +5614,50 @@
     return { map: map, order: order };
   }
 
-  // Classify current price state relative to the active profile
-  function vpClassifyState(price, prof) {
+  // Classify current price state relative to the active profile, Business Zones & Overlap Zones
+  function vpClassifyState(price, prof, overlaps) {
     if (!prof || !isFinite(price) || price <= 0) return { key: "unknown", label: "Veri bekleniyor", sub: "" };
     var pocTol = Math.max(prof.step * 0.75, price * 0.0015);
     var pdTxt = price >= prof.eq ? "Premium (%50 üstü)" : "Discount (%50 altı)";
-    var nodeTxt = "";
+    var tags = [];
     for (var i = 0; i < prof.hvns.length; i++) {
-      if (price >= prof.hvns[i].low && price <= prof.hvns[i].high) { nodeTxt = " · HVN üzerinde"; break; }
+      if (price >= prof.hvns[i].low && price <= prof.hvns[i].high) { tags.push("HVN üzerinde"); break; }
     }
-    if (!nodeTxt) {
-      for (var j = 0; j < prof.lvns.length; j++) {
-        if (price >= prof.lvns[j].low && price <= prof.lvns[j].high) { nodeTxt = " · LVN boşluğunda"; break; }
+    for (var j = 0; j < prof.lvns.length; j++) {
+      if (price >= prof.lvns[j].low && price <= prof.lvns[j].high) { tags.push("LVN boşluğunda"); break; }
+    }
+    var inBz = false;
+    if (prof.bzZiya && prof.bzZiya.upper && price >= prof.bzZiya.upper.low && price <= prof.bzZiya.upper.high) {
+      inBz = true; tags.push("Ziya Üst BZ" + (prof.bzZiya.upper.untouched ? " (Temas edilmemiş)" : ""));
+    }
+    if (prof.bzZiya && prof.bzZiya.lower && price >= prof.bzZiya.lower.low && price <= prof.bzZiya.lower.high) {
+      inBz = true; tags.push("Ziya Alt BZ" + (prof.bzZiya.lower.untouched ? " (Temas edilmemiş)" : ""));
+    }
+    if (prof.bzNihat) {
+      for (var n = 0; n < prof.bzNihat.length; n++) {
+        if (price >= prof.bzNihat[n].low && price <= prof.bzNihat[n].high) { inBz = true; tags.push(prof.bzNihat[n].label); break; }
       }
     }
-    if (price > prof.vah) return { key: "above_vah", label: "VAH Üstü (Value Area Dışı)", sub: pdTxt + nodeTxt };
-    if (price < prof.val) return { key: "below_val", label: "VAL Altı (Value Area Dışı)", sub: pdTxt + nodeTxt };
-    if (Math.abs(price - prof.poc) <= pocTol) return { key: "at_poc", label: "POC Üzerinde (Değer Merkezi)", sub: pdTxt + nodeTxt };
-    if (price > prof.poc) return { key: "va_upper", label: "Value Area İçi (POC Üstü)", sub: pdTxt + nodeTxt };
-    return { key: "va_lower", label: "Value Area İçi (POC Altı)", sub: pdTxt + nodeTxt };
+    var inOv = null;
+    if (overlaps && overlaps.length) {
+      for (var ov = 0; ov < overlaps.length; ov++) {
+        if (price >= overlaps[ov].low && price <= overlaps[ov].high) {
+          inOv = overlaps[ov];
+          tags.push("Overlap ×" + overlaps[ov].maxDays);
+          break;
+        }
+      }
+    }
+    var sub = pdTxt + (tags.length ? (" · " + tags.join(" · ")) : "");
+    if (price > prof.vah) return { key: "above_vah", label: "VAH Üstü (Value Area Dışı)", sub: sub, inBz: inBz, inOv: inOv };
+    if (price < prof.val) return { key: "below_val", label: "VAL Altı (Value Area Dışı)", sub: sub, inBz: inBz, inOv: inOv };
+    if (Math.abs(price - prof.poc) <= pocTol) return { key: "at_poc", label: "POC Üzerinde (Değer Merkezi)", sub: sub, inBz: inBz, inOv: inOv };
+    if (price > prof.poc) return { key: "va_upper", label: "Value Area İçi (POC Üstü)", sub: sub, inBz: inBz, inOv: inOv };
+    return { key: "va_lower", label: "Value Area İçi (POC Altı)", sub: sub, inBz: inBz, inOv: inOv };
   }
 
-  // Nearest zone above & below current price
-  function vpNearestZones(price, prof, prevDay) {
+  // Nearest zone above & below current price (includes Business Zones & Overlap Zones)
+  function vpNearestZones(price, prof, prevDay, overlaps) {
     if (!prof || !isFinite(price)) return { above: null, below: null };
     var pts = [
       { name: "POC", p: prof.poc },
@@ -5484,6 +5667,16 @@
     ];
     prof.hvns.forEach(function (h, idx) { pts.push({ name: "HVN" + (idx + 1), p: h.price }); });
     prof.lvns.forEach(function (l, idx) { pts.push({ name: "LVN" + (idx + 1), p: l.price }); });
+    if (prof.bzZiya) {
+      if (prof.bzZiya.upper) pts.push({ name: "Ziya Üst BZ", p: prof.bzZiya.upper.mid });
+      if (prof.bzZiya.lower) pts.push({ name: "Ziya Alt BZ", p: prof.bzZiya.lower.mid });
+    }
+    if (prof.bzNihat) {
+      prof.bzNihat.forEach(function (nz) { pts.push({ name: nz.label, p: nz.mid }); });
+    }
+    if (overlaps && overlaps.length) {
+      overlaps.forEach(function (ov, idx) { pts.push({ name: "Overlap ×" + ov.maxDays, p: ov.mid }); });
+    }
     if (prevDay) {
       pts.push({ name: "PDH", p: prevDay.high }, { name: "PDL", p: prevDay.low }, { name: "dPOC", p: prevDay.poc });
     }
@@ -5498,36 +5691,61 @@
     return { above: above, below: below };
   }
 
-  // Empirical zero-lookahead historical probabilities from ~125 days of 1h candles
-  function vpComputeEmpiricalProbs(hist, stateKey) {
-    if (!hist || !hist.days || hist.days.order.length < 10) return null;
-    var order = hist.days.order, map = hist.days.map;
-    // Precompute each completed day's volume profile
-    var dayProfs = {};
-    for (var d = 0; d < order.length; d++) {
-      var bars = map[order[d]];
-      if (bars && bars.length >= 16) dayProfs[order[d]] = vpBuildFromCandles(bars, 36);
+  // Helper: compute target pair for a given profile & stateKey
+  function vpTargetsFor(prof, price, stateKey) {
+    var vaW = Math.max(prof.vah - prof.val, prof.poc * 0.004);
+    if (stateKey === "above_vah") {
+      // Ensure continuation target is strictly ahead of current price
+      var contUp = Math.max(prof.vah + vaW * 0.5, price + vaW * 0.5);
+      return { upT: contUp, dnT: prof.poc, upLabel: "Yukarı devam", dnLabel: "VA içine dönüş (POC)" };
     }
-    var upHits = 0, dnHits = 0, unresolved = 0;
-    var acceptCnt = 0, rejectCnt = 0;
+    if (stateKey === "below_val") {
+      var contDn = Math.min(prof.val - vaW * 0.5, price - vaW * 0.5);
+      return { upT: prof.poc, dnT: contDn, upLabel: "VA içine dönüş (POC)", dnLabel: "Aşağı devam" };
+    }
+    if (stateKey === "va_upper") return { upT: prof.vah, dnT: prof.poc, upLabel: "VAH'a çıkış", dnLabel: "POC'a iniş" };
+    if (stateKey === "va_lower") return { upT: prof.poc, dnT: prof.val, upLabel: "POC'a çıkış", dnLabel: "VAL'e iniş" };
+    return { upT: prof.vah, dnT: prof.val, upLabel: "VAH'a çıkış", dnLabel: "VAL'e iniş" };
+  }
+
+  // Empirical zero-lookahead historical probabilities:
+  // - Matches selected period (1d / 3d / 7d rolling profile; 'today' clearly notes previous-day basis)
+  // - Strictly requires BOTH targets ahead of price (upT > p && dnT < p)
+  // - Matches historical events to current relative position between targets
+  // - Reports distance-based random-walk baseline & explicit unresolved % (never dropped!)
+  function vpComputeEmpiricalProbs(hist, period, stateKey, curProf, curPrice) {
+    if (!hist || !hist.days || hist.days.order.length < 12 || !curProf || !isFinite(curPrice)) return null;
+    var order = hist.days.order, map = hist.days.map;
+    var winDays = period === "7d" ? 7 : (period === "3d" ? 3 : 1);
+    var periodNote = period === "7d" ? "Son 7 gün profili" : (period === "3d" ? "Son 3 gün profili" : (period === "today" ? "Önceki gün profili (bugün tamamlanmadı)" : "Önceki gün profili"));
+
+    var curTgt = vpTargetsFor(curProf, curPrice, stateKey);
+    var spanCur = curTgt.upT - curTgt.dnT;
+    var curRel = spanCur > 0 ? Math.max(0.05, Math.min(0.95, (curPrice - curTgt.dnT) / spanCur)) : 0.5;
+    // Driftless random-walk probability of hitting upT before dnT = (p - dnT) / (upT - dnT)
+    var baseUpPct = Math.round(curRel * 100);
+    var baseDnPct = 100 - baseUpPct;
+
+    // Precompute rolling window profiles ending at day di-1
     var barsAll = hist.bars;
     var idxByT = {};
     for (var b = 0; b < barsAll.length; b++) idxByT[barsAll[b].t] = b;
 
+    var allEvents = [];
     var lastEventIdx = -999;
-    var upLabel = "Üst Hedef", dnLabel = "Alt Hedef";
-    if (stateKey === "above_vah") { upLabel = "Yukarı devam (+0.5 VA)"; dnLabel = "VA içine dönüş (POC)"; }
-    else if (stateKey === "below_val") { upLabel = "VA içine dönüş (POC)"; dnLabel = "Aşağı devam (−0.5 VA)"; }
-    else if (stateKey === "va_upper") { upLabel = "VAH'a çıkış"; dnLabel = "POC'a iniş"; }
-    else if (stateKey === "va_lower") { upLabel = "POC'a çıkış"; dnLabel = "VAL'e iniş"; }
-    else { upLabel = "VAH'a çıkış"; dnLabel = "VAL'e iniş"; }
 
-    for (var di = 1; di < order.length - 1; di++) {
-      var prevP = dayProfs[order[di - 1]];
+    for (var di = winDays; di < order.length - 1; di++) {
+      var winBars = [];
+      for (var w = di - winDays; w < di; w++) {
+        var wb = map[order[w]];
+        if (wb) for (var k = 0; k < wb.length; k++) winBars.push(wb[k]);
+      }
       var todayBars = map[order[di]];
-      if (!prevP || !todayBars || todayBars.length < 6) continue;
-      var vaW = Math.max(prevP.vah - prevP.val, prevP.poc * 0.004);
-      var pocTol = prevP.poc * 0.0018;
+      if (winBars.length < 16 || !todayBars || todayBars.length < 6) continue;
+      var refP = vpBuildFromCandles(winBars, 36);
+      if (!refP) continue;
+      var vaW = Math.max(refP.vah - refP.val, refP.poc * 0.004);
+      var pocTol = refP.poc * 0.0018;
 
       for (var ti = 0; ti < todayBars.length; ti++) {
         var bar = todayBars[ti];
@@ -5535,21 +5753,26 @@
         if (gIdx == null || gIdx - lastEventIdx < 12 || gIdx + 24 >= barsAll.length) continue;
         var p = bar.c;
         var match = false, upT = 0, dnT = 0;
-        if (stateKey === "above_vah" && p > prevP.vah) {
-          match = true; upT = prevP.vah + vaW * 0.5; dnT = prevP.poc;
-        } else if (stateKey === "below_val" && p < prevP.val) {
-          match = true; upT = prevP.poc; dnT = prevP.val - vaW * 0.5;
-        } else if (stateKey === "va_upper" && p > prevP.poc + pocTol && p < prevP.vah) {
-          match = true; upT = prevP.vah; dnT = prevP.poc;
-        } else if (stateKey === "va_lower" && p < prevP.poc - pocTol && p > prevP.val) {
-          match = true; upT = prevP.poc; dnT = prevP.val;
-        } else if (stateKey === "at_poc" && Math.abs(p - prevP.poc) <= pocTol) {
-          match = true; upT = prevP.vah; dnT = prevP.val;
+        if (stateKey === "above_vah" && p > refP.vah) {
+          upT = refP.vah + vaW * 0.5; dnT = refP.poc;
+          if (upT > p * 1.0005 && dnT < p * 0.9995) match = true;
+        } else if (stateKey === "below_val" && p < refP.val) {
+          upT = refP.poc; dnT = refP.val - vaW * 0.5;
+          if (upT > p * 1.0005 && dnT < p * 0.9995) match = true;
+        } else if (stateKey === "va_upper" && p > refP.poc + pocTol && p < refP.vah) {
+          upT = refP.vah; dnT = refP.poc;
+          if (upT > p * 1.0005 && dnT < p * 0.9995) match = true;
+        } else if (stateKey === "va_lower" && p < refP.poc - pocTol && p > refP.val) {
+          upT = refP.poc; dnT = refP.val;
+          if (upT > p * 1.0005 && dnT < p * 0.9995) match = true;
+        } else if (stateKey === "at_poc" && Math.abs(p - refP.poc) <= pocTol) {
+          upT = refP.vah; dnT = refP.val;
+          if (upT > p * 1.0005 && dnT < p * 0.9995) match = true;
         }
         if (!match) continue;
         lastEventIdx = gIdx;
 
-        // Walk forward up to 24 hours (strictly future bars > gIdx)
+        var rel = (p - dnT) / (upT - dnT);
         var hit = 0;
         for (var f = gIdx + 1; f <= gIdx + 24; f++) {
           var fb = barsAll[f];
@@ -5558,33 +5781,51 @@
           if (hUp) { hit = 1; break; }
           if (hDn) { hit = -1; break; }
         }
-        if (hit === 1) upHits++; else if (hit === -1) dnHits++; else unresolved++;
-
-        // Acceptance vs Rejection after 3 hours (for outside VAH / VAL)
-        if (stateKey === "above_vah" && gIdx + 3 < barsAll.length) {
-          if (barsAll[gIdx + 3].c > prevP.vah) acceptCnt++; else rejectCnt++;
-        } else if (stateKey === "below_val" && gIdx + 3 < barsAll.length) {
-          if (barsAll[gIdx + 3].c < prevP.val) acceptCnt++; else rejectCnt++;
-        }
+        var accept = null;
+        if (stateKey === "above_vah" && gIdx + 3 < barsAll.length) accept = barsAll[gIdx + 3].c > refP.vah;
+        else if (stateKey === "below_val" && gIdx + 3 < barsAll.length) accept = barsAll[gIdx + 3].c < refP.val;
+        allEvents.push({ rel: rel, hit: hit, accept: accept });
       }
     }
 
+    // Filter to events near current relative position (±0.22); fall back to all if <10 matched
+    var matched = allEvents.filter(function (e) { return Math.abs(e.rel - curRel) <= 0.22; });
+    var used = matched.length >= 10 ? matched : allEvents;
+    var relMatched = matched.length >= 10;
+
+    var upHits = 0, dnHits = 0, unresolved = 0, acceptCnt = 0, rejectCnt = 0;
+    for (var m = 0; m < used.length; m++) {
+      if (used[m].hit === 1) upHits++;
+      else if (used[m].hit === -1) dnHits++;
+      else unresolved++;
+      if (used[m].accept === true) acceptCnt++;
+      else if (used[m].accept === false) rejectCnt++;
+    }
     var total = upHits + dnHits + unresolved;
-    var resolved = upHits + dnHits;
     var arTot = acceptCnt + rejectCnt;
+    var upPct = total ? Math.round(upHits / total * 100) : 0;
+    var dnPct = total ? Math.round(dnHits / total * 100) : 0;
+    var unresPct = total ? Math.max(0, 100 - upPct - dnPct) : 0;
+
     return {
       stateKey: stateKey,
+      periodNote: periodNote,
       days: order.length,
       total: total,
-      resolved: resolved,
-      upLabel: upLabel,
-      dnLabel: dnLabel,
-      upPct: resolved ? Math.round(upHits / resolved * 100) : 0,
-      dnPct: resolved ? (100 - Math.round(upHits / resolved * 100)) : 0,
-      unresolved: unresolved,
+      resolved: upHits + dnHits,
+      upLabel: curTgt.upLabel,
+      dnLabel: curTgt.dnLabel,
+      upT: curTgt.upT,
+      dnT: curTgt.dnT,
+      upPct: upPct,
+      dnPct: dnPct,
+      unresPct: unresPct,
+      baseUpPct: baseUpPct,
+      baseDnPct: baseDnPct,
+      relMatched: relMatched,
       acceptPct: arTot ? Math.round(acceptCnt / arTot * 100) : null,
       rejectPct: arTot ? (100 - Math.round(acceptCnt / arTot * 100)) : null,
-      lowSample: resolved < 15
+      lowSample: total < 15
     };
   }
 
@@ -5611,15 +5852,29 @@
         fromSec = (todayUtc - 7) * 86400; toSec = Math.floor(Date.now() / 1000);
         if (hist) bars = hist.bars.filter(function (b) { return b.t >= fromSec; });
       }
-      // Also build previous day profile for PDH/PDL/dPOC
       var prevBars = (hist && hist.days.map[todayUtc - 1]) ? hist.days.map[todayUtc - 1] : [];
       var prevDay = prevBars.length ? vpBuildFromCandles(prevBars, 40) : null;
 
       var refP = pnLastPrice() || (bars.length ? bars[bars.length - 1].c : 0);
       var apiProf = await vpTryApiProfile(sym, fromSec, toSec, refP);
-      var prof = apiProf || (bars.length ? vpBuildFromCandles(bars, 48) : null);
-      var source = apiProf ? "Gerçek hacim profili" : "Mum hacmi yaklaşımı (1h)";
-      var res = { ts: Date.now(), prof: prof, prevDay: prevDay, source: source, hist: hist };
+      var prof = apiProf, source = "Gerçek hacim profili (/api/profiles)";
+      if (!prof) {
+        var bars5m = await vpFetch5mWindow(sym, fromSec, toSec);
+        if (bars5m && bars5m.length >= 12) {
+          prof = vpBuildFromCandles(bars5m, 54);
+          source = "Mum hacmi yaklaşımı (5m)";
+        } else if (bars.length) {
+          prof = vpBuildFromCandles(bars, 48);
+          source = "Mum hacmi yaklaşımı (1h)";
+        }
+      }
+      // Check untouched status for Ziya Business Zones using candles after the profile end
+      if (prof && hist && period === "prev_day") {
+        var afterBars = hist.days.map[todayUtc] || [];
+        vpCheckZiyaUntouched(prof, afterBars);
+      }
+      var overlaps = vpComputeOverlaps(hist, todayUtc);
+      var res = { ts: Date.now(), prof: prof, prevDay: prevDay, overlaps: overlaps, source: source, hist: hist };
       vpProfCache[key] = res;
       if (znUi && znUi.isOpen()) vpRenderPanel(true);
       return res;
@@ -5641,7 +5896,7 @@
       box.innerHTML = "<div class='stx-obi-muted'>Hacim profili ve ~125 günlük geçmiş veriler hesaplanıyor…</div>";
       return;
     }
-    var prof = data.prof, prevDay = data.prevDay;
+    var prof = data.prof, prevDay = data.prevDay, overlaps = data.overlaps || [];
     var price = pnLastPrice();
     if (prof && (!isFinite(price) || price <= 0 || price > prof.poc * 3 || price < prof.poc / 3)) {
       var hb = data.hist && data.hist.bars;
@@ -5656,16 +5911,17 @@
       return;
     }
 
-    var state = vpClassifyState(price, prof);
-    var near = vpNearestZones(price, prof, prevDay);
-    var pk = sym + "|" + state.key;
+    var state = vpClassifyState(price, prof, overlaps);
+    var near = vpNearestZones(price, prof, prevDay, overlaps);
+    var curTgt = vpTargetsFor(prof, price, state.key);
+    var relBucket = Math.round(((price - curTgt.dnT) / Math.max(curTgt.upT - curTgt.dnT, 1e-9)) * 10);
+    var pk = sym + "|" + period + "|" + state.key + "|" + relBucket;
     var prob = vpProbCache[pk];
     if (!prob && data.hist) {
-      prob = vpComputeEmpiricalProbs(data.hist, state.key);
+      prob = vpComputeEmpiricalProbs(data.hist, period, state.key, prof, price);
       if (prob) vpProbCache[pk] = prob;
     }
 
-    // Layer price preview helper
     function layerPrice(id) {
       if (id === "poc") return fmtPrice(prof.poc);
       if (id === "vah") return fmtPrice(prof.vah);
@@ -5673,6 +5929,12 @@
       if (id === "va")  return fmtPrice(prof.val) + " – " + fmtPrice(prof.vah);
       if (id === "hvn") return prof.hvns.length ? (prof.hvns.length + " seviye") : "yok";
       if (id === "lvn") return prof.lvns.length ? (prof.lvns.length + " boşluk") : "yok";
+      if (id === "bz_ziya") {
+        var zc = (prof.bzZiya.upper ? 1 : 0) + (prof.bzZiya.lower ? 1 : 0);
+        return zc ? (zc + " bölge") : "yok";
+      }
+      if (id === "bz_nihat") return prof.bzNihat.length ? (prof.bzNihat.length + " kenar") : "yok";
+      if (id === "overlap") return overlaps.length ? (overlaps.length + " çakışma") : "yok";
       if (id === "pd")  return "EQ " + fmtPrice(prof.eq);
       if (id === "prev") return prevDay ? (fmtPrice(prevDay.low) + " – " + fmtPrice(prevDay.high)) : "—";
       return "";
@@ -5690,19 +5952,21 @@
     var dnTxt = near.below ? (near.below.name + " · " + fmtPrice(near.below.p) + " (−" + ((price - near.below.p) / price * 100).toFixed(2) + "%)") : "—";
 
     var probHtml = "";
-    if (prob && prob.resolved > 0) {
+    if (prob && prob.total > 0) {
       var arHtml = prob.acceptPct !== null
         ? "<div class='stx-vp-ar'>3 saat sonra: <b>Kabul %" + prob.acceptPct + "</b> (dışarıda kalma) · <b>Red %" + prob.rejectPct + "</b> (VA'ya dönüş)</div>"
         : "";
       probHtml =
         "<div class='stx-vp-prob'>" +
-        "<div class='stx-vp-pt'>Bu Bölgeden Nereye Gider? <span>n=" + prob.resolved + " (" + prob.days + " gün)</span></div>" +
-        "<div class='stx-vp-pbar'><div class='up' style='width:" + prob.upPct + "%'></div><div class='dn' style='width:" + prob.dnPct + "%'></div></div>" +
-        "<div class='stx-vp-plbls'><span style='color:#34d399'>" + pnEsc(prob.upLabel) + " %" + prob.upPct + "</span>" +
-        "<span style='color:#f472b6'>" + pnEsc(prob.dnLabel) + " %" + prob.dnPct + "</span></div>" +
+        "<div class='stx-vp-pt'>Bu Bölgeden Nereye Gider? <span>n=" + prob.total + " (" + prob.days + "g · " + pnEsc(prob.periodNote) + ")</span></div>" +
+        "<div class='stx-vp-pbar'><div class='up' style='width:" + prob.upPct + "%'></div><div class='dn' style='width:" + prob.dnPct + "%'></div><div class='unres' style='width:" + prob.unresPct + "%'></div></div>" +
+        "<div class='stx-vp-plbls'><span style='color:#34d399'>" + pnEsc(prob.upLabel) + " (" + fmtPrice(prob.upT) + ") %" + prob.upPct + "</span>" +
+        "<span style='color:#f472b6'>" + pnEsc(prob.dnLabel) + " (" + fmtPrice(prob.dnT) + ") %" + prob.dnPct + "</span></div>" +
+        "<div class='stx-vp-unres'>24s içinde ikisine de temas yok: <b>%" + prob.unresPct + "</b></div>" +
+        "<div class='stx-vp-base'>Mesafe bazlı rastgele yürüyüş tabanı: ↑%" + prob.baseUpPct + " / ↓%" + prob.baseDnPct + (prob.relMatched ? " (konum eşleşmeli)" : " (tüm durum örnekleri)") + "</div>" +
         arHtml +
-        (prob.lowSample ? "<div class='stx-st-warn'>⚠ Az örnek (n=" + prob.resolved + ") — istatistiksel olarak zayıf.</div>" : "") +
-        "<div class='stx-vp-note'>Geçmiş 24 saatlik ilk temas oranları (lookahead yok, garanti değil).</div></div>";
+        (prob.lowSample ? "<div class='stx-st-warn'>⚠ Az örnek (n=" + prob.total + ") — istatistiksel olarak zayıf.</div>" : "") +
+        "<div class='stx-vp-note'>Her iki hedefin de fiyatın önünde olduğu geçmiş 24s ilk temas oranları (lookahead yok, garanti değil).</div></div>";
     } else {
       probHtml = "<div class='stx-vp-prob'><div class='stx-obi-muted'>Benzer geçmiş durum sayısı yeterli değil.</div></div>";
     }
@@ -5736,7 +6000,7 @@
     if (!sc) return;
     var ctx = sc.ctx, w = sc.w, h = sc.h;
     var series = o.candleSeries, rightEdge = w - 64;
-    var prof = data.prof, prev = data.prevDay;
+    var prof = data.prof, prev = data.prevDay, overlaps = data.overlaps || [];
 
     function line(p, col, dash, lbl, width) {
       var y = series.priceToCoordinate(p);
@@ -5758,13 +6022,18 @@
       ctx.fillText(lbl, rightEdge - tw - 9, y);
       ctx.restore();
     }
-    function band(pHi, pLo, col, alpha, lbl) {
+    function band(pHi, pLo, col, alpha, lbl, borderCol) {
       var y1 = series.priceToCoordinate(pHi), y2 = series.priceToCoordinate(pLo);
       if (y1 == null || y2 == null) return;
       var top = Math.min(y1, y2), bh = Math.max(4, Math.abs(y2 - y1));
       if (top + bh < 0 || top > h) return;
       ctx.fillStyle = hexToRgba(col, alpha);
       ctx.fillRect(0, top, rightEdge, bh);
+      if (borderCol) {
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(0.5, top + 0.5, rightEdge - 1, bh - 1);
+      }
       if (lbl) {
         ctx.font = "700 9.5px Inter, system-ui, sans-serif";
         ctx.fillStyle = col;
@@ -5784,6 +6053,27 @@
     }
     if (vpCfg.lvn) {
       prof.lvns.forEach(function (lv, i) { band(lv.high, lv.low, "#a855f7", 0.14, "LVN" + (i + 1)); });
+    }
+    if (vpCfg.bz_ziya && prof.bzZiya) {
+      if (prof.bzZiya.upper) {
+        var zu = prof.bzZiya.upper;
+        band(zu.high, zu.low, "#14b8a6", zu.untouched ? 0.22 : 0.10, "Ziya Üst BZ" + (zu.untouched ? " ★ (Temas yok)" : " (Temaslı)"), zu.untouched ? "rgba(20,184,166,0.75)" : null);
+      }
+      if (prof.bzZiya.lower) {
+        var zl = prof.bzZiya.lower;
+        band(zl.high, zl.low, "#14b8a6", zl.untouched ? 0.22 : 0.10, "Ziya Alt BZ" + (zl.untouched ? " ★ (Temas yok)" : " (Temaslı)"), zl.untouched ? "rgba(20,184,166,0.75)" : null);
+      }
+    }
+    if (vpCfg.bz_nihat && prof.bzNihat) {
+      prof.bzNihat.forEach(function (nz) {
+        band(nz.high, nz.low, "#f59e0b", 0.18, nz.label, "rgba(245,158,11,0.55)");
+      });
+    }
+    if (vpCfg.overlap && overlaps.length) {
+      overlaps.forEach(function (ov) {
+        var a = Math.min(0.32, 0.12 + ov.maxDays * 0.05);
+        band(ov.high, ov.low, "#ec4899", a, "Overlap ×" + ov.maxDays + " (" + ov.labels.slice(0, 3).join(", ") + ")", "rgba(236,72,153,0.7)");
+      });
     }
     if (vpCfg.vah) line(prof.vah, "#f472b6", [6, 3], "VAH " + fmtPrice(prof.vah), 1.4);
     if (vpCfg.val) line(prof.val, "#34d399", [6, 3], "VAL " + fmtPrice(prof.val), 1.4);
@@ -5879,6 +6169,37 @@
         return triggerLiqAlert("short", z, curP, true);
       }
     };
+
+    window.__STRIX_NZ_BRIDGE__ = {
+      of: of,
+      getCandles: getCandles,
+      getSymbol: getSymbol,
+      baseAsset: baseAsset,
+      fmtUsd: fmtUsd,
+      fmtPrice: fmtPrice,
+      syncCanvas: syncCanvas,
+      hexToRgba: hexToRgba,
+      pnEsc: pnEsc,
+      pnLoad: pnLoad,
+      pnSave: pnSave,
+      pnMakePanel: pnMakePanel,
+      pnLastPrice: pnLastPrice
+    };
+    (function loadNihatZiya() {
+      if (!document.getElementById("strix-nz-css")) {
+        var lk = document.createElement("link");
+        lk.id = "strix-nz-css";
+        lk.rel = "stylesheet";
+        lk.href = "./assets/strix-nihat-ziya.css?v=1";
+        document.head.appendChild(lk);
+      }
+      if (!document.getElementById("strix-nz-js")) {
+        var sc = document.createElement("script");
+        sc.id = "strix-nz-js";
+        sc.src = "./assets/strix-nihat-ziya.js?v=1";
+        document.body.appendChild(sc);
+      }
+    })();
 
     requestAnimationFrame(loop);
   }
