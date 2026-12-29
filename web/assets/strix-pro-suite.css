@@ -457,3 +457,36 @@ body.stx-topbar-collapsed .stx-topbar-toggle {
 .stx-rv-sens button.active { background: #1d4ed8; color: #fff; border-color: #2563eb; }
 .stx-rv-note { font-size: 10.5px; color: #94a3b8; margin-top: 5px; line-height: 1.35; }
 #stx-rv-pop { min-width: 280px; max-width: 330px; }
+
+/* ===== v10: Hız & Varış panel ===== */
+.stx-hz-panel { width: 336px; }
+.stx-hz-panel .stx-fp-body { max-height: min(72vh, 640px); overflow-y: auto; }
+.stx-hz-tools, .stx-hz-custom { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 10.5px; color: #94a3b8; }
+.stx-hz-tools label { display: flex; align-items: center; gap: 4px; }
+.stx-hz-tools select, .stx-hz-custom input {
+  background: #0f172a; color: #e2e8f0; border: 1px solid #2e394c; border-radius: 5px; padding: 3px 5px; font-size: 11px;
+}
+.stx-hz-custom input { flex: 1; min-width: 90px; }
+.stx-hz-sec { border-top: 1px solid #232d40; padding-top: 5px; display: flex; flex-direction: column; gap: 2px; }
+.stx-hz-t { font-weight: 800; color: #f8fafc; font-size: 11px; margin-bottom: 2px; }
+.stx-hz-kv { display: flex; justify-content: space-between; gap: 8px; line-height: 1.35; }
+.stx-hz-kv span { color: #94a3b8; flex: none; }
+.stx-hz-kv b { text-align: right; color: #e2e8f0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stx-hz-wins { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 10px; color: #94a3b8; margin-top: 2px; }
+.stx-hz-wins .on { color: #93c5fd; font-weight: 700; }
+.stx-hz-tg { border: 1px solid #243047; border-radius: 6px; padding: 4px 6px; margin-top: 4px; background: rgba(17, 24, 39, 0.7); }
+.stx-hz-tg-h { display: flex; justify-content: space-between; gap: 6px; }
+.stx-hz-tg-h span { color: #94a3b8; font-size: 10px; }
+.stx-hz-tg-d { color: #cbd5e1; font-size: 10.5px; }
+.stx-hz-eta { font-weight: 700; margin-top: 2px; }
+.stx-hz-eta.toward { color: #34d399; }
+.stx-hz-eta.away { color: #f472b6; }
+.stx-hz-eta.flat { color: #fbbf24; }
+.stx-hz-eta.in { color: #facc15; }
+.stx-hz-rw { color: #93c5fd; font-size: 10.5px; }
+.stx-hz-empty { color: #64748b; font-size: 10.5px; padding: 4px 0; }
+@media (max-width: 520px) {
+  .stx-hz-panel, .stx-ob-panel, .stx-zn-panel, .stx-tr-panel { width: calc(100vw - 12px); max-width: calc(100vw - 12px); }
+  .stx-hz-kv { flex-direction: column; gap: 0; }
+  .stx-hz-kv b { text-align: left; }
+}

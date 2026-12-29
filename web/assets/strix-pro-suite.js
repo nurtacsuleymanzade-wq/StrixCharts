@@ -3599,6 +3599,251 @@
     chartEl.addEventListener("mouseleave", function () { if (rvTip) rvTip.classList.add("hidden"); });
   }
 
+
+  // ------------------------------------------------------------------ 11. HIZ & VARIŞ PANELİ (S = V × T)
+  var HZ_LS = "strix_hiz_panel_v1";
+  var hzUi = null, hzLastSig = "", hzCustom = {};
+  var HZ_CAP_CANDLES = 1000;
+
+  function hzTfSeconds(c, n) {
+    var lbl = getActiveTf();
+    if (TR_TF_SEC[lbl]) return TR_TF_SEC[lbl];
+    var diffs = [];
+    for (var i = Math.max(1, n - 50); i < n; i++) {
+      var d = Number(c.t[i]) - Number(c.t[i - 1]);
+      if (d > 0) diffs.push(d);
+    }
+    if (!diffs.length) return 60;
+    diffs.sort(function (a, b) { return a - b; });
+    var m = diffs[Math.floor(diffs.length / 2)];
+    return m > 100000 ? m / 1000 : m; // ms vs s safety
+  }
+  function hzDur(sec) {
+    if (!isFinite(sec) || sec < 0) return "—";
+    var m = Math.round(sec / 60);
+    if (m < 1) return "<1 dk";
+    if (m < 60) return m + " dk";
+    var h = Math.floor(m / 60), mm = m % 60;
+    if (h < 48) return h + " sa" + (mm ? " " + mm + " dk" : "");
+    var dd = Math.floor(h / 24);
+    return dd + " gün" + (h % 24 ? " " + (h % 24) + " sa" : "");
+  }
+  function hzClock(sec) {
+    var d = new Date(Date.now() + sec * 1000 + 3 * 3600 * 1000);
+    var now = new Date(Date.now() + 3 * 3600 * 1000);
+    var hm = d.toISOString().slice(11, 16);
+    var sameDay = d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10);
+    return (sameDay ? "" : d.toISOString().slice(8, 10) + "." + d.toISOString().slice(5, 7) + " ") + hm + " TSİ";
+  }
+  function hzCandlesTxt(cn) {
+    if (cn < 1) return "<1 mum";
+    if (cn < 10) return "≈" + cn.toFixed(1) + " mum";
+    return "≈" + Math.round(cn) + " mum";
+  }
+  function hzFmtSmall(v, dec) {
+    var a = Math.abs(v);
+    if (a === 0) return pnFmtP(0, Math.min(dec, 2)) === "—" ? "0" : (0).toFixed(Math.min(dec, 2));
+    var d = dec;
+    // keep ~3 significant digits for small values (e.g. speed per candle on 1000PEPE or CL)
+    while (a * Math.pow(10, d) < 100 && d < 10) d++;
+    return a.toLocaleString("en-US", { minimumFractionDigits: Math.min(d, dec + 4), maximumFractionDigits: d });
+  }
+  function hzSigned(v, dec) {
+    if (!isFinite(v)) return "—";
+    return (v > 0 ? "+" : v < 0 ? "−" : "") + hzFmtSmall(v, dec);
+  }
+  function hzDec(p) {
+    var a = Math.abs(p);
+    if (a >= 1000) return 1;
+    if (a >= 10) return 2;
+    if (a >= 1) return 3;
+    if (a >= 0.01) return 5;
+    return 7;
+  }
+
+  function hzStats(d, n, N) {
+    var start = n - 1 - N;
+    var C = d.c;
+    var p0 = C[start], p1 = C[n - 1];
+    var net = p1 - p0;
+    var path = 0;
+    for (var i = start + 1; i < n; i++) path += Math.abs(C[i] - C[i - 1]);
+    var er = path > 0 ? Math.abs(net) / path : 0;
+    var half = Math.floor(N / 2);
+    var vAll = net / N;
+    var vRecent = (C[n - 1] - C[n - 1 - half]) / half;
+    var vEarlier = (C[n - 1 - half] - C[start]) / (N - half);
+    // ATR over N (true range)
+    var trSum = 0;
+    for (var j = start + 1; j < n; j++) {
+      trSum += Math.max(d.h[j] - d.l[j], Math.abs(d.h[j] - C[j - 1]), Math.abs(d.l[j] - C[j - 1]));
+    }
+    var atr = trSum / N;
+    var absStep = path / N;
+    return { N: N, p0: p0, p1: p1, net: net, netPct: p0 > 0 ? net / p0 * 100 : 0, path: path, er: er, vAll: vAll, vRecent: vRecent, vEarlier: vEarlier, atr: atr, absStep: absStep };
+  }
+
+  function hzTargetEta(price, target, st, tfSec, label, sub) {
+    var dist = Math.abs(target - price);
+    var dec = hzDec(price);
+    var dir = target > price ? 1 : -1;
+    var distTxt = fmtPrice(dist) + " (%" + (price > 0 ? (dist / price * 100).toFixed(2) : "0") + ") " + (dir > 0 ? "yukarıda" : "aşağıda");
+    var html = "<div class='stx-hz-tg'><div class='stx-hz-tg-h'><b>" + pnEsc(label) + "</b><span>" + pnEsc(sub || "") + "</span></div>" +
+      "<div class='stx-hz-tg-d'>Hedef " + fmtPrice(target) + " · uzaklık " + distTxt + "</div>";
+    var v = st.vAll;
+    var flatThr = 0.03 * st.atr;
+    var toward = Math.abs(v) >= flatThr && Math.sign(v) === dir;
+    if (Math.abs(v) < flatThr) {
+      html += "<div class='stx-hz-eta flat'>Yönlü hız: fiyat yatay, yönlü varış süresi hesaplanamıyor.</div>";
+    } else if (!toward) {
+      html += "<div class='stx-hz-eta away'>Yönlü hız: fiyat hedeften uzaklaşıyor (" + (v > 0 ? "yukarı" : "aşağı") + " gidiyor).</div>";
+    } else {
+      var cn = dist / Math.abs(v);
+      if (cn > HZ_CAP_CANDLES) {
+        html += "<div class='stx-hz-eta'>Yönlü hız: " + HZ_CAP_CANDLES + " mumdan uzun, anlamlı bir tahmin yok.</div>";
+      } else {
+        var sec = cn * tfSec;
+        html += "<div class='stx-hz-eta toward'>Yönlü hız: " + hzCandlesTxt(cn) + " · " + hzDur(sec) + " · " + hzClock(sec) + "</div>";
+      }
+    }
+    var typ = Math.max(st.atr, st.absStep);
+    if (typ > 0) {
+      var rw = Math.pow(dist / typ, 2);
+      if (rw > HZ_CAP_CANDLES) html += "<div class='stx-hz-rw'>Dalgalı yol: " + HZ_CAP_CANDLES + " mumdan uzun (tahmin belirsiz).</div>";
+      else html += "<div class='stx-hz-rw'>Dalgalı yol (tipik): " + hzCandlesTxt(rw) + " · " + hzDur(rw * tfSec) + "</div>";
+    }
+    return html + "</div>";
+  }
+
+  function hzCompute() {
+    var c = getCandles();
+    if (!c) return null;
+    var n = pnVisibleN(c);
+    if (n < 12) return null;
+    var d = pnSliceCandles(c, n);
+    var N = Math.max(6, Math.min(n - 2, Number(hzUi.state.lookback) || 20));
+    var st = hzStats(d, n, N);
+    st.tfSec = hzTfSeconds(c, n);
+    st.n = n;
+    st.windows = [10, 20, 50].filter(function (w) { return w <= n - 2; }).map(function (w) { return hzStats(d, n, w); });
+    return st;
+  }
+
+  function hzRender() {
+    if (!hzUi || !hzUi.isOpen()) return;
+    var body = hzUi.panel.querySelector("[data-hz-out]");
+    if (!body) return;
+    hzUi.setSym();
+    var st = hzCompute();
+    if (!st) { body.innerHTML = "<div class='stx-ob-empty'>Hesap için yeterli mum yok.</div>"; return; }
+    var sym = getSymbol();
+    var price = st.p1;
+    var dec = hzDec(price);
+    var perHour = 3600 / st.tfSec;
+    var erTxt = st.er >= 0.5 ? "düz (yönlü hareket)" : st.er >= 0.3 ? "karışık" : "dalgalı (zikzak)";
+    var spTxt;
+    var ar = Math.abs(st.vRecent), ae = Math.abs(st.vEarlier);
+    if (ar > ae * 1.2) spTxt = "hızlanıyor";
+    else if (ar < ae * 0.8) spTxt = "yavaşlıyor";
+    else spTxt = "aynı hızda";
+    var dirTxt = st.vAll > 0.03 * st.atr ? "yukarı" : st.vAll < -0.03 * st.atr ? "aşağı" : "yatay";
+    var horizon = Number(hzUi.state.horizon) || 60; // minutes
+    var hc = horizon * 60 / st.tfSec;
+    var proj = st.vAll * hc;
+    var vol = st.atr * Math.sqrt(hc);
+    var winHtml = st.windows.map(function (w) {
+      return "<span" + (w.N === st.N ? " class='on'" : "") + ">" + w.N + " mum: " + hzSigned(w.net, dec) + " · ER " + w.er.toFixed(2) + "</span>";
+    }).join("");
+    var html =
+      "<div class='stx-hz-sec'><div class='stx-hz-t'>Hız · son " + st.N + " mum (" + pnEsc(getActiveTf()) + ")</div>" +
+      "<div class='stx-hz-kv'><span>Net hareket (S)</span><b>" + hzSigned(st.net, dec) + " (" + (st.netPct >= 0 ? "+" : "−") + Math.abs(st.netPct).toFixed(2) + "%)</b></div>" +
+      "<div class='stx-hz-kv'><span>Toplam yol</span><b>" + hzFmtSmall(st.path, dec) + "</b></div>" +
+      "<div class='stx-hz-kv'><span>Yönlü hız (V)</span><b>" + hzSigned(st.vAll, dec) + " / mum · " + hzSigned(st.vAll * perHour, dec) + " / saat · " + dirTxt + "</b></div>" +
+      "<div class='stx-hz-kv'><span>ATR</span><b>" + hzFmtSmall(st.atr, dec) + " / mum</b></div>" +
+      "<div class='stx-hz-kv'><span>Hız değişimi</span><b>" + spTxt + " (son yarı " + hzSigned(st.vRecent, dec) + ", önceki " + hzSigned(st.vEarlier, dec) + ")</b></div>" +
+      "<div class='stx-hz-kv'><span>Verimlilik (ER)</span><b>" + st.er.toFixed(2) + " · " + erTxt + "</b></div>" +
+      "<div class='stx-hz-wins'>" + winHtml + "</div></div>" +
+      "<div class='stx-hz-sec'><div class='stx-hz-t'>Tahmini hareket · sonraki " + (horizon >= 60 ? (horizon / 60) + " saat" : horizon + " dk") + " (" + (hc < 1 ? hc.toFixed(1) : Math.round(hc)) + " mum)</div>" +
+      "<div class='stx-hz-kv'><span>Hız korunursa</span><b>" + hzSigned(proj, dec) + " → " + fmtPrice(price + proj) + "</b></div>" +
+      "<div class='stx-hz-kv'><span>Oynaklık aralığı</span><b>" + fmtPrice(price - vol) + " – " + fmtPrice(price + vol) + " (±" + hzFmtSmall(vol, dec) + ")</b></div></div>" +
+      "<div class='stx-hz-sec'><div class='stx-hz-t'>Bölgelere varış · fiyat " + fmtPrice(price) + "</div>";
+    var zones = znFor(sym).slice().sort(function (a, b) {
+      function dd(z) { return price >= z.lower && price <= z.upper ? 0 : Math.min(Math.abs(price - z.lower), Math.abs(price - z.upper)); }
+      return dd(a) - dd(b);
+    });
+    if (!zones.length) html += "<div class='stx-hz-empty'>Bu paritede kayıtlı bölge yok. Bölgeler panelinden ekleyebilir ya da aşağıya hedef fiyat yazabilirsin.</div>";
+    zones.forEach(function (z) {
+      var nm = z.name || ZN_TYPES[z.type].label;
+      var sub = ZN_TYPES[z.type].label + (z.tf ? " · " + z.tf : "");
+      if (price >= z.lower && price <= z.upper) {
+        html += "<div class='stx-hz-tg'><div class='stx-hz-tg-h'><b>" + pnEsc(nm) + "</b><span>" + pnEsc(sub) + "</span></div><div class='stx-hz-eta in'>Fiyat bu bölgenin içinde (" + fmtPrice(z.lower) + " – " + fmtPrice(z.upper) + ").</div></div>";
+        return;
+      }
+      var target = price < z.lower ? z.lower : z.upper;
+      html += hzTargetEta(price, target, st, st.tfSec, nm, sub + " · " + fmtPrice(z.lower) + "–" + fmtPrice(z.upper));
+    });
+    var custom = hzCustom[sym];
+    if (isFinite(custom) && custom > 0) {
+      if (Math.abs(custom - price) <= st.atr * 0.02) html += "<div class='stx-hz-tg'><div class='stx-hz-tg-h'><b>Özel hedef</b></div><div class='stx-hz-eta in'>Fiyat hedefte (" + fmtPrice(custom) + ").</div></div>";
+      else html += hzTargetEta(price, custom, st, st.tfSec, "Özel hedef", "");
+    }
+    html += "</div><div class='stx-ob-foot'>Hepsi tahmindir, garanti değildir. Yönlü süre T = S / V; dalgalı yol (S / tipik mum hareketi)² ile hesaplanır.</div>";
+    var sig = html;
+    if (sig === hzLastSig) return;
+    hzLastSig = sig;
+    body.innerHTML = html;
+  }
+
+  function ensureHizPanel(tbFeat) {
+    if (hzUi) return;
+    hzUi = pnMakePanel({
+      id: "stx-hz-panel", cls: "stx-hz-panel", ls: HZ_LS, toolbar: tbFeat,
+      btnId: "hiz-toggle", btnCls: "stx-hz-btn", btnText: "Hız & Varış",
+      btnTitle: "Hız & Varış · S = V × T ile hız ve bölgelere tahmini varış süresi",
+      title: "Hız & Varış", defLeft: 14, defTopExtra: 40,
+      body:
+        "<div class='stx-hz-tools'>" +
+        "<label>Bakış <select data-hz-n>" + [10, 20, 30, 50, 100].map(function (n) { return "<option value='" + n + "'>" + n + " mum</option>"; }).join("") + "</select></label>" +
+        "<label>Süre <select data-hz-h><option value='30'>30 dk</option><option value='60'>1 saat</option><option value='240'>4 saat</option></select></label>" +
+        "</div>" +
+        "<div class='stx-hz-custom'><input type='text' inputmode='decimal' data-hz-target placeholder='Özel hedef fiyat' /><button type='button' class='stx-zn-mini' data-hz-add>Ekle</button><button type='button' class='stx-zn-mini' data-hz-clear title='Özel hedefi kaldır'>Sil</button></div>" +
+        "<div data-hz-out><div class='stx-ob-empty'>Hesaplanıyor…</div></div>",
+      onToggle: function (open) { if (open) { hzLastSig = ""; hzRender(); } }
+    });
+    var ns = hzUi.panel.querySelector("[data-hz-n]");
+    ns.value = String(Number(hzUi.state.lookback) || 20);
+    if (!ns.value) ns.value = "20";
+    ns.addEventListener("change", function () { hzUi.state.lookback = Number(ns.value) || 20; hzUi.save(); hzLastSig = ""; hzRender(); });
+    var hs = hzUi.panel.querySelector("[data-hz-h]");
+    hs.value = String(Number(hzUi.state.horizon) || 60);
+    if (!hs.value) hs.value = "60";
+    hs.addEventListener("change", function () { hzUi.state.horizon = Number(hs.value) || 60; hzUi.save(); hzLastSig = ""; hzRender(); });
+    var inp = hzUi.panel.querySelector("[data-hz-target]");
+    function addCustom() {
+      var v = parseFloat(String(inp.value).replace(",", "."));
+      if (!isFinite(v) || v <= 0) return;
+      hzCustom[getSymbol()] = v;
+      hzUi.state.custom = hzCustom;
+      hzUi.save();
+      hzLastSig = "";
+      hzRender();
+    }
+    hzUi.panel.querySelector("[data-hz-add]").addEventListener("click", addCustom);
+    inp.addEventListener("keydown", function (e) { if (e.key === "Enter") addCustom(); });
+    hzUi.panel.querySelector("[data-hz-clear]").addEventListener("click", function () {
+      delete hzCustom[getSymbol()];
+      inp.value = "";
+      hzUi.state.custom = hzCustom;
+      hzUi.save();
+      hzLastSig = "";
+      hzRender();
+    });
+    if (hzUi.state.custom && typeof hzUi.state.custom === "object") hzCustom = hzUi.state.custom;
+    if (hzCustom[getSymbol()]) inp.value = String(hzCustom[getSymbol()]);
+    if (hzUi.isOpen()) hzRender();
+    setInterval(function () { if (hzUi.isOpen()) hzRender(); }, 2000);
+  }
+
   var pnLastSym = "";
   function ensurePanels() {
     var tbFeat = document.querySelector(".tb-features") || document.querySelector("header.toolbar");
@@ -3608,6 +3853,7 @@
     ensureZonesPanel(tbFeat, chartEl);
     ensureTrendPanel(tbFeat);
     ensureReversalUi(tbFeat, chartEl);
+    ensureHizPanel(tbFeat);
     pnLastSym = getSymbol();
     return true;
   }
@@ -3619,6 +3865,7 @@
       obOnSymbol();
       if (znUi) { znUi.setSym(); znResetForm(); znRenderList(true); }
       if (trUi) trUi.setSym();
+      if (hzUi) { hzUi.setSym(); hzLastSig = ""; var hi = hzUi.panel.querySelector('[data-hz-target]'); if (hi) hi.value = hzCustom[s] ? String(hzCustom[s]) : ''; hzRender(); }
       rvKey = "";
     }
     if (znUi) znRenderList(false);
@@ -3661,6 +3908,7 @@
       orderBook: function () { return { open: !!(obUi && obUi.isOpen()), status: obStatus, updates: obUpdates, symbol: obSym, connected: !!(obWs && obWs.readyState === 1) }; },
       zones: function () { return znFor(getSymbol()); },
       trend: function () { return trResult; },
+      hiz: function () { return hzCompute(); },
       reversals: function () { rvCompute(); return { on: rvCfg.on, sens: rvCfg.sens, markers: rvMarkers }; },
       testLiqAlarm: function () {
         var snap = computeLiqSnapshot();
