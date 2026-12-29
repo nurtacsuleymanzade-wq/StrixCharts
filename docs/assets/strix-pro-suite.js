@@ -2191,6 +2191,7 @@
     drawKillZones();
     drawLiqHeatmap();
     drawSmartLines();
+    drawVpZones();
     drawManualZones();
     drawReversals();
     drawIctPa();
@@ -2890,6 +2891,10 @@
   }
   function ensureZonesPanel(tbFeat, chartEl) {
     if (znUi) return;
+    vpCanvas = document.createElement("canvas");
+    vpCanvas.id = "stx-vp-zones-canvas";
+    vpCanvas.className = "stx-canvas";
+    chartEl.appendChild(vpCanvas);
     znCanvas = document.createElement("canvas");
     znCanvas.id = "stx-zones-canvas";
     znCanvas.className = "stx-canvas";
@@ -2898,9 +2903,18 @@
     znUi = pnMakePanel({
       id: "stx-zn-panel", cls: "stx-zn-panel", ls: ZN_LS, toolbar: tbFeat,
       btnId: "zones-toggle", btnCls: "stx-zn-btn", btnText: "Bölgeler",
-      btnTitle: "Bölgeler · kendi destek / direnç / arz / talep bölgelerini elle ekle",
+      btnTitle: "Bölgeler · HVN, LVN, VAH, VAL, Value Area, POC, Premium/Discount ve geçmiş olasılıklar",
       title: "Bölgeler", defLeft: 350, defTopExtra: 0,
       body:
+        "<div class='stx-vp-top'>" +
+        "<label>Dönem <select data-vp-period>" +
+        "<option value='prev_day'>Önceki Gün</option>" +
+        "<option value='today'>Bugün</option>" +
+        "<option value='3d'>Son 3 Gün</option>" +
+        "<option value='7d'>Son 7 Gün</option></select></label>" +
+        "<button type='button' class='stx-zn-mini' data-vp-clear>Tümünü Kapat</button></div>" +
+        "<div data-vp-box><div class='stx-obi-muted'>Hacim profili hazırlanıyor…</div></div>" +
+        "<details class='stx-zn-manual-det'><summary>Kendi Manuel Bölgelerim &amp; Alarmlar</summary>" +
         "<div class='stx-zn-form'>" +
         "<input type='text' data-zn-name placeholder='İsim / not' maxlength='80' />" +
         "<div class='stx-zn-f2'><select data-zn-type>" + typeOpts + "</select><input type='color' data-zn-color value='" + ZN_TYPES.destek.color + "' title='Renk' /></div>" +
@@ -2917,10 +2931,32 @@
         "<button type='button' class='stx-zn-mini' data-zn-export title='Tüm bölgeleri JSON olarak indir'>Dışa aktar</button>" +
         "<button type='button' class='stx-zn-mini' data-zn-import title='JSON dosyasından bölge yükle'>İçe aktar</button>" +
         "<input type='file' accept='application/json,.json' data-zn-file class='hidden' /></span></div>" +
-        "<div class='stx-zn-list' data-zn-list></div>",
-      onToggle: function () { znRenderList(true); }
+        "<div class='stx-zn-list' data-zn-list></div></details>",
+      onToggle: function (open) { znRenderList(true); if (open) vpRenderPanel(true); }
     });
     var p = znUi.panel;
+    var vpSel = p.querySelector("[data-vp-period]");
+    if (vpSel) {
+      vpSel.value = vpCfg.period || "prev_day";
+      vpSel.addEventListener("change", function () {
+        vpCfg.period = vpSel.value; vpSave(); vpRenderSig = ""; vpRenderPanel(true); drawVpZones();
+      });
+    }
+    var vpClr = p.querySelector("[data-vp-clear]");
+    if (vpClr) {
+      vpClr.addEventListener("click", function () {
+        VP_LAYERS.forEach(function (l) { vpCfg[l.id] = false; });
+        vpSave(); vpRenderSig = ""; vpRenderPanel(true); drawVpZones();
+      });
+    }
+    p.addEventListener("change", function (ev) {
+      var cb = ev.target && ev.target.closest ? ev.target.closest("[data-vp-layer]") : null;
+      if (!cb) return;
+      vpCfg[cb.getAttribute("data-vp-layer")] = !!cb.checked;
+      vpSave();
+      drawVpZones();
+    });
+    if (znUi.isOpen()) vpRenderPanel(true);
     p.querySelector("[data-zn-type]").addEventListener("change", function (e) {
       p.querySelector("[data-zn-color]").value = ZN_TYPES[e.target.value].color;
     });
@@ -5225,6 +5261,540 @@
   }
 
   var pnLastSym = "";
+
+  // ================================================================== 15. VOLUME PROFILE ZONES & EMPIRICAL PROBABILITIES (reworked Bölgeler panel)
+  var VP_LS = "strix_vp_zones_v1";
+  var VP_LAYERS = [
+    { id: "poc",    label: "POC",               col: "#facc15", desc: "En yüksek hacimli fiyat seviyesi" },
+    { id: "vah",    label: "VAH",               col: "#f472b6", desc: "Value Area üst sınırı (%70 hacim)" },
+    { id: "val",    label: "VAL",               col: "#34d399", desc: "Value Area alt sınırı (%70 hacim)" },
+    { id: "va",     label: "Value Area (VA)",   col: "#60a5fa", desc: "%70 hacmin oluştuğu ana değer bandı" },
+    { id: "hvn",    label: "HVN",               col: "#38bdf8", desc: "Yüksek hacimli düğümler (fiyatı tutan)" },
+    { id: "lvn",    label: "LVN",               col: "#a855f7", desc: "Düşük hacimli boşluklar (hızlı geçiş)" },
+    { id: "pd",     label: "Premium / Discount",col: "#fb923c", desc: "Dönem aralığının %50 üstü pahalı, altı ucuz" },
+    { id: "prev",   label: "Önceki Gün (PDH/PDL/dPOC)", col: "#94a3b8", desc: "Önceki UTC günün tepe, dip ve POC seviyesi" }
+  ];
+  var vpDef = { period: "prev_day" };
+  VP_LAYERS.forEach(function (l) { vpDef[l.id] = false; }); // ALL OFF by default until user ticks!
+  var vpCfg = pnLoad(VP_LS, vpDef);
+  var vpCanvas = null;
+  var vpHistCache = {}; // sym -> { ts, candles1h, days }
+  var vpProfCache = {}; // sym|period -> { ts, prof, prevDay, source }
+  var vpProbCache = {}; // sym|stateKey -> { ts, res }
+  var vpBusy = {};
+  var vpRenderSig = "";
+
+  function vpSave() { pnSave(VP_LS, vpCfg); }
+
+  // Build volume profile from array of candles [{t,o,h,l,c,v}]
+  function vpBuildFromCandles(bars, binCount) {
+    if (!bars || !bars.length) return null;
+    var lo = Infinity, hi = -Infinity, totVol = 0;
+    for (var i = 0; i < bars.length; i++) {
+      if (bars[i].l < lo) lo = bars[i].l;
+      if (bars[i].h > hi) hi = bars[i].h;
+      totVol += bars[i].v;
+    }
+    if (!(hi > lo) || !(totVol > 0)) return null;
+    var nb = binCount || 48;
+    var step = (hi - lo) / nb;
+    var bins = new Float64Array(nb);
+    for (var i2 = 0; i2 < bars.length; i2++) {
+      var b = bars[i2];
+      var i0 = Math.max(0, Math.min(nb - 1, Math.floor((b.l - lo) / step)));
+      var i1 = Math.max(0, Math.min(nb - 1, Math.floor((b.h - lo) / step)));
+      var span = i1 - i0 + 1;
+      var per = b.v / span;
+      for (var k = i0; k <= i1; k++) bins[k] += per;
+    }
+    return vpExtractLevels(bins, lo, step, hi, totVol);
+  }
+
+  // Extract POC, VAH, VAL, HVN, LVN, EQ from volume bins
+  function vpExtractLevels(bins, lo, step, hi, totVol) {
+    var nb = bins.length;
+    var pocIdx = 0, maxV = -1;
+    for (var i = 0; i < nb; i++) {
+      if (bins[i] > maxV) { maxV = bins[i]; pocIdx = i; }
+    }
+    var poc = lo + (pocIdx + 0.5) * step;
+    // Standard 70% Value Area expansion from POC
+    var vaVol = bins[pocIdx], target = totVol * 0.70;
+    var up = pocIdx, dn = pocIdx;
+    while (vaVol < target && (up < nb - 1 || dn > 0)) {
+      var vUp = up < nb - 1 ? bins[up + 1] : -1;
+      var vDn = dn > 0 ? bins[dn - 1] : -1;
+      if (vUp >= vDn && up < nb - 1) { up++; vaVol += bins[up]; }
+      else if (dn > 0) { dn--; vaVol += bins[dn]; }
+      else break;
+    }
+    var vah = lo + (up + 1) * step;
+    var val = lo + dn * step;
+
+    // Smooth bins (3-bin kernel) to find clean HVN peaks and LVN troughs
+    var sm = new Float64Array(nb);
+    var sumSm = 0;
+    for (var s = 0; s < nb; s++) {
+      var prev = s > 0 ? bins[s - 1] : bins[s];
+      var next = s < nb - 1 ? bins[s + 1] : bins[s];
+      sm[s] = prev * 0.25 + bins[s] * 0.5 + next * 0.25;
+      sumSm += sm[s];
+    }
+    var avgV = sumSm / nb;
+    var hvns = [], lvns = [];
+    for (var j = 2; j < nb - 2; j++) {
+      if (sm[j] > sm[j - 1] && sm[j] >= sm[j + 1] && sm[j] >= avgV * 1.35) {
+        var pH = lo + (j + 0.5) * step;
+        if (Math.abs(pH - poc) > step * 1.8) hvns.push({ price: pH, low: lo + j * step, high: lo + (j + 1) * step, vol: sm[j] });
+      }
+      if (sm[j] < sm[j - 1] && sm[j] <= sm[j + 1] && sm[j] <= avgV * 0.55) {
+        lvns.push({ price: lo + (j + 0.5) * step, low: lo + j * step, high: lo + (j + 1) * step, vol: sm[j] });
+      }
+    }
+    hvns.sort(function (a, b) { return b.vol - a.vol; });
+    lvns.sort(function (a, b) { return a.vol - b.vol; });
+    return {
+      high: hi, low: lo, eq: (hi + lo) / 2,
+      poc: poc, vah: vah, val: val,
+      hvns: hvns.slice(0, 3),
+      lvns: lvns.slice(0, 2),
+      step: step, totVol: totVol
+    };
+  }
+
+  // Try real tick-level volume-at-price from local /api/profiles first
+  async function vpTryApiProfile(sym, fromSec, toSec, refPrice) {
+    try {
+      var meta = obMeta(sym);
+      var tick = meta.tick || 0.1;
+      var targetRow = Math.max(tick, (refPrice || 100) * 0.0008);
+      var row = Math.max(tick, Math.round(targetRow / tick) * tick);
+      row = Number(row.toFixed(pnDecimals(tick)));
+      var d0 = new Date(fromSec * 1000).toISOString().slice(0, 10);
+      var d1 = new Date((toSec - 1) * 1000).toISOString().slice(0, 10);
+      var url = apiUrl("/api/profiles?symbol=" + encodeURIComponent(sym) + "&start=" + d0 + "&end=" + d1 + "&row=" + row + "&ranges=" + fromSec + "-" + toSec);
+      var r = await fetch(url);
+      if (!r.ok) return null;
+      var j = await r.json();
+      var p = j && Array.isArray(j.profiles) ? j.profiles[0] : null;
+      if (!p || !Array.isArray(p.prices) || p.prices.length < 6) return null;
+      var prices = p.prices, buys = p.buy || [], sells = p.sell || [];
+      var lo = prices[0], hi = prices[prices.length - 1] + row;
+      var nb = Math.min(60, prices.length);
+      var step = (hi - lo) / nb;
+      var bins = new Float64Array(nb);
+      var tot = 0;
+      for (var i = 0; i < prices.length; i++) {
+        var v = (Number(buys[i]) || 0) + (Number(sells[i]) || 0);
+        if (!(v > 0)) continue;
+        var bi = Math.max(0, Math.min(nb - 1, Math.floor((prices[i] - lo) / step)));
+        bins[bi] += v; tot += v;
+      }
+      if (!(tot > 0)) return null;
+      return vpExtractLevels(bins, lo, step, hi, tot);
+    } catch (e) { return null; }
+  }
+
+  // Paginated real Binance 1h history (3 pages x 1000 = ~3000 candles = ~125 days), cached per symbol
+  async function vpFetchHistory1h(sym) {
+    var hit = vpHistCache[sym];
+    if (hit && Date.now() - hit.ts < 600000) return hit;
+    try {
+      var ss = sessionStorage.getItem("strix_vp_h1_" + sym);
+      if (ss) {
+        var parsed = JSON.parse(ss);
+        if (parsed && Date.now() - parsed.ts < 600000 && Array.isArray(parsed.bars) && parsed.bars.length > 500) {
+          var byDay = vpGroupByDay(parsed.bars);
+          var obj0 = { ts: parsed.ts, bars: parsed.bars, days: byDay };
+          vpHistCache[sym] = obj0;
+          return obj0;
+        }
+      }
+    } catch (e) {}
+
+    var all = [];
+    var endTime = null;
+    for (var pg = 0; pg < 3; pg++) {
+      var url = "https://fapi.binance.com/fapi/v1/klines?symbol=" + encodeURIComponent(sym) + "&interval=1h&limit=1000" + (endTime ? ("&endTime=" + endTime) : "");
+      try {
+        var r = await fetch(url);
+        if (!r.ok) break;
+        var rows = await r.json();
+        if (!Array.isArray(rows) || !rows.length) break;
+        var chunk = rows.map(function (k) {
+          return { t: Math.floor(k[0] / 1000), o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] };
+        });
+        all = chunk.concat(all);
+        endTime = rows[0][0] - 1;
+        if (rows.length < 990) break;
+      } catch (e) { break; }
+    }
+    if (all.length < 48) return null;
+    // Deduplicate & sort ascending
+    var seen = {}, clean = [];
+    for (var i = 0; i < all.length; i++) {
+      if (!seen[all[i].t]) { seen[all[i].t] = 1; clean.push(all[i]); }
+    }
+    clean.sort(function (a, b) { return a.t - b.t; });
+    var obj = { ts: Date.now(), bars: clean, days: vpGroupByDay(clean) };
+    vpHistCache[sym] = obj;
+    try { sessionStorage.setItem("strix_vp_h1_" + sym, JSON.stringify({ ts: obj.ts, bars: clean })); } catch (e) {}
+    return obj;
+  }
+
+  function vpGroupByDay(bars) {
+    var map = {}, order = [];
+    for (var i = 0; i < bars.length; i++) {
+      var d = Math.floor(bars[i].t / 86400);
+      if (!map[d]) { map[d] = []; order.push(d); }
+      map[d].push(bars[i]);
+    }
+    return { map: map, order: order };
+  }
+
+  // Classify current price state relative to the active profile
+  function vpClassifyState(price, prof) {
+    if (!prof || !isFinite(price) || price <= 0) return { key: "unknown", label: "Veri bekleniyor", sub: "" };
+    var pocTol = Math.max(prof.step * 0.75, price * 0.0015);
+    var pdTxt = price >= prof.eq ? "Premium (%50 üstü)" : "Discount (%50 altı)";
+    var nodeTxt = "";
+    for (var i = 0; i < prof.hvns.length; i++) {
+      if (price >= prof.hvns[i].low && price <= prof.hvns[i].high) { nodeTxt = " · HVN üzerinde"; break; }
+    }
+    if (!nodeTxt) {
+      for (var j = 0; j < prof.lvns.length; j++) {
+        if (price >= prof.lvns[j].low && price <= prof.lvns[j].high) { nodeTxt = " · LVN boşluğunda"; break; }
+      }
+    }
+    if (price > prof.vah) return { key: "above_vah", label: "VAH Üstü (Value Area Dışı)", sub: pdTxt + nodeTxt };
+    if (price < prof.val) return { key: "below_val", label: "VAL Altı (Value Area Dışı)", sub: pdTxt + nodeTxt };
+    if (Math.abs(price - prof.poc) <= pocTol) return { key: "at_poc", label: "POC Üzerinde (Değer Merkezi)", sub: pdTxt + nodeTxt };
+    if (price > prof.poc) return { key: "va_upper", label: "Value Area İçi (POC Üstü)", sub: pdTxt + nodeTxt };
+    return { key: "va_lower", label: "Value Area İçi (POC Altı)", sub: pdTxt + nodeTxt };
+  }
+
+  // Nearest zone above & below current price
+  function vpNearestZones(price, prof, prevDay) {
+    if (!prof || !isFinite(price)) return { above: null, below: null };
+    var pts = [
+      { name: "POC", p: prof.poc },
+      { name: "VAH", p: prof.vah },
+      { name: "VAL", p: prof.val },
+      { name: "EQ %50", p: prof.eq }
+    ];
+    prof.hvns.forEach(function (h, idx) { pts.push({ name: "HVN" + (idx + 1), p: h.price }); });
+    prof.lvns.forEach(function (l, idx) { pts.push({ name: "LVN" + (idx + 1), p: l.price }); });
+    if (prevDay) {
+      pts.push({ name: "PDH", p: prevDay.high }, { name: "PDL", p: prevDay.low }, { name: "dPOC", p: prevDay.poc });
+    }
+    var above = null, below = null;
+    var minGap = price * 0.0005;
+    pts.forEach(function (pt) {
+      if (!isFinite(pt.p)) return;
+      var diff = pt.p - price;
+      if (diff > minGap && (!above || pt.p < above.p)) above = pt;
+      if (diff < -minGap && (!below || pt.p > below.p)) below = pt;
+    });
+    return { above: above, below: below };
+  }
+
+  // Empirical zero-lookahead historical probabilities from ~125 days of 1h candles
+  function vpComputeEmpiricalProbs(hist, stateKey) {
+    if (!hist || !hist.days || hist.days.order.length < 10) return null;
+    var order = hist.days.order, map = hist.days.map;
+    // Precompute each completed day's volume profile
+    var dayProfs = {};
+    for (var d = 0; d < order.length; d++) {
+      var bars = map[order[d]];
+      if (bars && bars.length >= 16) dayProfs[order[d]] = vpBuildFromCandles(bars, 36);
+    }
+    var upHits = 0, dnHits = 0, unresolved = 0;
+    var acceptCnt = 0, rejectCnt = 0;
+    var barsAll = hist.bars;
+    var idxByT = {};
+    for (var b = 0; b < barsAll.length; b++) idxByT[barsAll[b].t] = b;
+
+    var lastEventIdx = -999;
+    var upLabel = "Üst Hedef", dnLabel = "Alt Hedef";
+    if (stateKey === "above_vah") { upLabel = "Yukarı devam (+0.5 VA)"; dnLabel = "VA içine dönüş (POC)"; }
+    else if (stateKey === "below_val") { upLabel = "VA içine dönüş (POC)"; dnLabel = "Aşağı devam (−0.5 VA)"; }
+    else if (stateKey === "va_upper") { upLabel = "VAH'a çıkış"; dnLabel = "POC'a iniş"; }
+    else if (stateKey === "va_lower") { upLabel = "POC'a çıkış"; dnLabel = "VAL'e iniş"; }
+    else { upLabel = "VAH'a çıkış"; dnLabel = "VAL'e iniş"; }
+
+    for (var di = 1; di < order.length - 1; di++) {
+      var prevP = dayProfs[order[di - 1]];
+      var todayBars = map[order[di]];
+      if (!prevP || !todayBars || todayBars.length < 6) continue;
+      var vaW = Math.max(prevP.vah - prevP.val, prevP.poc * 0.004);
+      var pocTol = prevP.poc * 0.0018;
+
+      for (var ti = 0; ti < todayBars.length; ti++) {
+        var bar = todayBars[ti];
+        var gIdx = idxByT[bar.t];
+        if (gIdx == null || gIdx - lastEventIdx < 12 || gIdx + 24 >= barsAll.length) continue;
+        var p = bar.c;
+        var match = false, upT = 0, dnT = 0;
+        if (stateKey === "above_vah" && p > prevP.vah) {
+          match = true; upT = prevP.vah + vaW * 0.5; dnT = prevP.poc;
+        } else if (stateKey === "below_val" && p < prevP.val) {
+          match = true; upT = prevP.poc; dnT = prevP.val - vaW * 0.5;
+        } else if (stateKey === "va_upper" && p > prevP.poc + pocTol && p < prevP.vah) {
+          match = true; upT = prevP.vah; dnT = prevP.poc;
+        } else if (stateKey === "va_lower" && p < prevP.poc - pocTol && p > prevP.val) {
+          match = true; upT = prevP.poc; dnT = prevP.val;
+        } else if (stateKey === "at_poc" && Math.abs(p - prevP.poc) <= pocTol) {
+          match = true; upT = prevP.vah; dnT = prevP.val;
+        }
+        if (!match) continue;
+        lastEventIdx = gIdx;
+
+        // Walk forward up to 24 hours (strictly future bars > gIdx)
+        var hit = 0;
+        for (var f = gIdx + 1; f <= gIdx + 24; f++) {
+          var fb = barsAll[f];
+          var hUp = fb.h >= upT, hDn = fb.l <= dnT;
+          if (hUp && hDn) { hit = (fb.c >= p ? 1 : -1); break; }
+          if (hUp) { hit = 1; break; }
+          if (hDn) { hit = -1; break; }
+        }
+        if (hit === 1) upHits++; else if (hit === -1) dnHits++; else unresolved++;
+
+        // Acceptance vs Rejection after 3 hours (for outside VAH / VAL)
+        if (stateKey === "above_vah" && gIdx + 3 < barsAll.length) {
+          if (barsAll[gIdx + 3].c > prevP.vah) acceptCnt++; else rejectCnt++;
+        } else if (stateKey === "below_val" && gIdx + 3 < barsAll.length) {
+          if (barsAll[gIdx + 3].c < prevP.val) acceptCnt++; else rejectCnt++;
+        }
+      }
+    }
+
+    var total = upHits + dnHits + unresolved;
+    var resolved = upHits + dnHits;
+    var arTot = acceptCnt + rejectCnt;
+    return {
+      stateKey: stateKey,
+      days: order.length,
+      total: total,
+      resolved: resolved,
+      upLabel: upLabel,
+      dnLabel: dnLabel,
+      upPct: resolved ? Math.round(upHits / resolved * 100) : 0,
+      dnPct: resolved ? (100 - Math.round(upHits / resolved * 100)) : 0,
+      unresolved: unresolved,
+      acceptPct: arTot ? Math.round(acceptCnt / arTot * 100) : null,
+      rejectPct: arTot ? (100 - Math.round(acceptCnt / arTot * 100)) : null,
+      lowSample: resolved < 15
+    };
+  }
+
+  async function vpLoadForSymbol(sym, period) {
+    var key = sym + "|" + period;
+    var hit = vpProfCache[key];
+    if (hit && Date.now() - hit.ts < 120000) return hit;
+    if (vpBusy[key]) return null;
+    vpBusy[key] = true;
+    try {
+      var hist = await vpFetchHistory1h(sym);
+      var todayUtc = Math.floor(Date.now() / 86400000);
+      var fromSec, toSec, bars = [];
+      if (period === "today") {
+        fromSec = todayUtc * 86400; toSec = Math.floor(Date.now() / 1000);
+        bars = (hist && hist.days.map[todayUtc]) ? hist.days.map[todayUtc] : [];
+      } else if (period === "prev_day") {
+        fromSec = (todayUtc - 1) * 86400; toSec = todayUtc * 86400;
+        bars = (hist && hist.days.map[todayUtc - 1]) ? hist.days.map[todayUtc - 1] : [];
+      } else if (period === "3d") {
+        fromSec = (todayUtc - 3) * 86400; toSec = Math.floor(Date.now() / 1000);
+        if (hist) bars = hist.bars.filter(function (b) { return b.t >= fromSec; });
+      } else {
+        fromSec = (todayUtc - 7) * 86400; toSec = Math.floor(Date.now() / 1000);
+        if (hist) bars = hist.bars.filter(function (b) { return b.t >= fromSec; });
+      }
+      // Also build previous day profile for PDH/PDL/dPOC
+      var prevBars = (hist && hist.days.map[todayUtc - 1]) ? hist.days.map[todayUtc - 1] : [];
+      var prevDay = prevBars.length ? vpBuildFromCandles(prevBars, 40) : null;
+
+      var refP = pnLastPrice() || (bars.length ? bars[bars.length - 1].c : 0);
+      var apiProf = await vpTryApiProfile(sym, fromSec, toSec, refP);
+      var prof = apiProf || (bars.length ? vpBuildFromCandles(bars, 48) : null);
+      var source = apiProf ? "Gerçek hacim profili" : "Mum hacmi yaklaşımı (1h)";
+      var res = { ts: Date.now(), prof: prof, prevDay: prevDay, source: source, hist: hist };
+      vpProfCache[key] = res;
+      if (znUi && znUi.isOpen()) vpRenderPanel(true);
+      return res;
+    } finally {
+      vpBusy[key] = false;
+    }
+  }
+
+  function vpRenderPanel(force) {
+    if (!znUi) return;
+    var box = znUi.panel.querySelector("[data-vp-box]");
+    if (!box) return;
+    var sym = getSymbol();
+    var period = vpCfg.period || "prev_day";
+    var key = sym + "|" + period;
+    var data = vpProfCache[key];
+    if (!data) {
+      vpLoadForSymbol(sym, period);
+      box.innerHTML = "<div class='stx-obi-muted'>Hacim profili ve ~125 günlük geçmiş veriler hesaplanıyor…</div>";
+      return;
+    }
+    var prof = data.prof, prevDay = data.prevDay;
+    var price = pnLastPrice();
+    if (prof && (!isFinite(price) || price <= 0 || price > prof.poc * 3 || price < prof.poc / 3)) {
+      var hb = data.hist && data.hist.bars;
+      if (hb && hb.length) price = hb[hb.length - 1].c;
+    }
+    var sig = key + "|" + (isFinite(price) ? price.toPrecision(7) : "") + "|" + JSON.stringify(vpCfg) + "|" + (prof ? prof.poc : 0);
+    if (!force && sig === vpRenderSig) return;
+    vpRenderSig = sig;
+
+    if (!prof) {
+      box.innerHTML = "<div class='stx-obi-muted'>Bu dönem için yeterli hacim verisi bulunamadı.</div>";
+      return;
+    }
+
+    var state = vpClassifyState(price, prof);
+    var near = vpNearestZones(price, prof, prevDay);
+    var pk = sym + "|" + state.key;
+    var prob = vpProbCache[pk];
+    if (!prob && data.hist) {
+      prob = vpComputeEmpiricalProbs(data.hist, state.key);
+      if (prob) vpProbCache[pk] = prob;
+    }
+
+    // Layer price preview helper
+    function layerPrice(id) {
+      if (id === "poc") return fmtPrice(prof.poc);
+      if (id === "vah") return fmtPrice(prof.vah);
+      if (id === "val") return fmtPrice(prof.val);
+      if (id === "va")  return fmtPrice(prof.val) + " – " + fmtPrice(prof.vah);
+      if (id === "hvn") return prof.hvns.length ? (prof.hvns.length + " seviye") : "yok";
+      if (id === "lvn") return prof.lvns.length ? (prof.lvns.length + " boşluk") : "yok";
+      if (id === "pd")  return "EQ " + fmtPrice(prof.eq);
+      if (id === "prev") return prevDay ? (fmtPrice(prevDay.low) + " – " + fmtPrice(prevDay.high)) : "—";
+      return "";
+    }
+
+    var layersHtml = VP_LAYERS.map(function (l) {
+      return "<label class='stx-vp-row' title='" + pnEsc(l.desc) + "'>" +
+        "<input type='checkbox' data-vp-layer='" + l.id + "' " + (vpCfg[l.id] ? "checked" : "") + " />" +
+        "<span class='stx-zn-dot' style='background:" + l.col + "'></span>" +
+        "<span class='stx-vp-lbl'>" + pnEsc(l.label) + "</span>" +
+        "<span class='stx-vp-val'>" + pnEsc(layerPrice(l.id)) + "</span></label>";
+    }).join("");
+
+    var upTxt = near.above ? (near.above.name + " · " + fmtPrice(near.above.p) + " (+" + ((near.above.p - price) / price * 100).toFixed(2) + "%)") : "—";
+    var dnTxt = near.below ? (near.below.name + " · " + fmtPrice(near.below.p) + " (−" + ((price - near.below.p) / price * 100).toFixed(2) + "%)") : "—";
+
+    var probHtml = "";
+    if (prob && prob.resolved > 0) {
+      var arHtml = prob.acceptPct !== null
+        ? "<div class='stx-vp-ar'>3 saat sonra: <b>Kabul %" + prob.acceptPct + "</b> (dışarıda kalma) · <b>Red %" + prob.rejectPct + "</b> (VA'ya dönüş)</div>"
+        : "";
+      probHtml =
+        "<div class='stx-vp-prob'>" +
+        "<div class='stx-vp-pt'>Bu Bölgeden Nereye Gider? <span>n=" + prob.resolved + " (" + prob.days + " gün)</span></div>" +
+        "<div class='stx-vp-pbar'><div class='up' style='width:" + prob.upPct + "%'></div><div class='dn' style='width:" + prob.dnPct + "%'></div></div>" +
+        "<div class='stx-vp-plbls'><span style='color:#34d399'>" + pnEsc(prob.upLabel) + " %" + prob.upPct + "</span>" +
+        "<span style='color:#f472b6'>" + pnEsc(prob.dnLabel) + " %" + prob.dnPct + "</span></div>" +
+        arHtml +
+        (prob.lowSample ? "<div class='stx-st-warn'>⚠ Az örnek (n=" + prob.resolved + ") — istatistiksel olarak zayıf.</div>" : "") +
+        "<div class='stx-vp-note'>Geçmiş 24 saatlik ilk temas oranları (lookahead yok, garanti değil).</div></div>";
+    } else {
+      probHtml = "<div class='stx-vp-prob'><div class='stx-obi-muted'>Benzer geçmiş durum sayısı yeterli değil.</div></div>";
+    }
+
+    box.innerHTML =
+      "<div class='stx-vp-loc'>" +
+      "<div class='stx-vp-loc-h'><span>Şu An Neredeyiz?</span><span class='stx-obi-tag'>" + pnEsc(data.source) + "</span></div>" +
+      "<div class='stx-vp-loc-main'>" + pnEsc(state.label) + "</div>" +
+      "<div class='stx-vp-loc-sub'>" + pnEsc(state.sub) + "</div>" +
+      "<div class='stx-vp-near'><div><span>En yakın üst:</span><b>" + pnEsc(upTxt) + "</b></div>" +
+      "<div><span>En yakın alt:</span><b>" + pnEsc(dnTxt) + "</b></div></div></div>" +
+      probHtml +
+      "<div class='stx-vp-layers'>" + layersHtml + "</div>";
+  }
+
+  function drawVpZones() {
+    if (!vpCanvas) return;
+    var chartEl = document.getElementById("chart");
+    if (!chartEl) return;
+    var anyOn = VP_LAYERS.some(function (l) { return !!vpCfg[l.id]; });
+    if (!anyOn) {
+      if (vpCanvas.width) { vpCanvas.getContext("2d").clearRect(0, 0, vpCanvas.width, vpCanvas.height); vpCanvas.width = 0; }
+      return;
+    }
+    var sym = getSymbol(), period = vpCfg.period || "prev_day";
+    var data = vpProfCache[sym + "|" + period];
+    if (!data || !data.prof) { vpLoadForSymbol(sym, period); return; }
+    var o = of();
+    if (!o || !o.candleSeries) return;
+    var sc = syncCanvas(vpCanvas, chartEl);
+    if (!sc) return;
+    var ctx = sc.ctx, w = sc.w, h = sc.h;
+    var series = o.candleSeries, rightEdge = w - 64;
+    var prof = data.prof, prev = data.prevDay;
+
+    function line(p, col, dash, lbl, width) {
+      var y = series.priceToCoordinate(p);
+      if (y == null || y < 6 || y > h - 18) return;
+      ctx.save();
+      ctx.beginPath();
+      if (dash) ctx.setLineDash(dash);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = width || 1.3;
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(rightEdge, Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.font = "700 10px Inter, system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      var tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = "rgba(13,18,28,0.84)";
+      ctx.fillRect(rightEdge - tw - 14, y - 8, tw + 10, 16);
+      ctx.fillStyle = col;
+      ctx.fillText(lbl, rightEdge - tw - 9, y);
+      ctx.restore();
+    }
+    function band(pHi, pLo, col, alpha, lbl) {
+      var y1 = series.priceToCoordinate(pHi), y2 = series.priceToCoordinate(pLo);
+      if (y1 == null || y2 == null) return;
+      var top = Math.min(y1, y2), bh = Math.max(4, Math.abs(y2 - y1));
+      if (top + bh < 0 || top > h) return;
+      ctx.fillStyle = hexToRgba(col, alpha);
+      ctx.fillRect(0, top, rightEdge, bh);
+      if (lbl) {
+        ctx.font = "700 9.5px Inter, system-ui, sans-serif";
+        ctx.fillStyle = col;
+        ctx.textBaseline = "middle";
+        ctx.fillText(lbl, 8, top + bh / 2);
+      }
+    }
+
+    if (vpCfg.pd) {
+      band(prof.high, prof.eq, "#f43f5e", 0.05, "Premium");
+      band(prof.eq, prof.low, "#22c55e", 0.05, "Discount");
+      line(prof.eq, "#fb923c", [4, 4], "EQ %50 " + fmtPrice(prof.eq), 1.1);
+    }
+    if (vpCfg.va) band(prof.vah, prof.val, "#60a5fa", 0.11, "Value Area (%70)");
+    if (vpCfg.hvn) {
+      prof.hvns.forEach(function (hv, i) { band(hv.high, hv.low, "#38bdf8", 0.18, "HVN" + (i + 1)); });
+    }
+    if (vpCfg.lvn) {
+      prof.lvns.forEach(function (lv, i) { band(lv.high, lv.low, "#a855f7", 0.14, "LVN" + (i + 1)); });
+    }
+    if (vpCfg.vah) line(prof.vah, "#f472b6", [6, 3], "VAH " + fmtPrice(prof.vah), 1.4);
+    if (vpCfg.val) line(prof.val, "#34d399", [6, 3], "VAL " + fmtPrice(prof.val), 1.4);
+    if (vpCfg.poc) line(prof.poc, "#facc15", null, "POC " + fmtPrice(prof.poc), 1.7);
+    if (vpCfg.prev && prev) {
+      line(prev.high, "#94a3b8", [2, 3], "PDH " + fmtPrice(prev.high), 1.1);
+      line(prev.low,  "#94a3b8", [2, 3], "PDL " + fmtPrice(prev.low),  1.1);
+      line(prev.poc,  "#cbd5e1", [3, 3], "dPOC " + fmtPrice(prev.poc), 1.1);
+    }
+  }
+
   function ensurePanels() {
     var tbFeat = document.querySelector(".tb-features") || document.querySelector("header.toolbar");
     var chartEl = document.getElementById("chart");
@@ -5244,7 +5814,7 @@
     if (s !== pnLastSym) {
       pnLastSym = s;
       obOnSymbol();
-      if (znUi) { znUi.setSym(); znResetForm(); znRenderList(true); }
+      if (znUi) { znUi.setSym(); znResetForm(); znRenderList(true); vpRenderSig = ""; if (znUi.isOpen()) vpRenderPanel(true); drawVpZones(); }
       if (trUi) trUi.setSym();
       ictPaKey = "";
       obResetIntel(s);
@@ -5252,7 +5822,7 @@
       if (hzUi) { hzUi.setSym(); hzLastSig = ""; var hi = hzUi.panel.querySelector('[data-hz-target]'); if (hi) hi.value = hzCustom[s] ? String(hzCustom[s]) : ''; hzRender(); }
       rvKey = "";
     }
-    if (znUi) znRenderList(false);
+    if (znUi) { znRenderList(false); if (znUi.isOpen()) vpRenderPanel(false); }
   }
 
   function boot() {
@@ -5300,6 +5870,7 @@
         var st = stratList.filter(function (x) { return x.id === id; })[0];
         return st ? runStrategyBacktest(st, sym || getSymbol(), tf || stratBtTf) : Promise.reject(new Error("not found"));
       },
+      vpState: function () { return { cfg: vpCfg, cacheKeys: Object.keys(vpProfCache), probCache: vpProbCache, profCache: vpProfCache }; },
       reversals: function () { rvCompute(); return { on: rvCfg.on, sens: rvCfg.sens, markers: rvMarkers }; },
       testLiqAlarm: function () {
         var snap = computeLiqSnapshot();
