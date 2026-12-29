@@ -6188,13 +6188,13 @@
         var lk = document.createElement("link");
         lk.id = "strix-nz-css";
         lk.rel = "stylesheet";
-        lk.href = "./assets/strix-nihat-ziya.css?v=5";
+        lk.href = "./assets/strix-nihat-ziya.css?v=6";
         document.head.appendChild(lk);
       }
       if (!document.getElementById("strix-nz-js")) {
         var sc = document.createElement("script");
         sc.id = "strix-nz-js";
-        sc.src = "./assets/strix-nihat-ziya.js?v=5";
+        sc.src = "./assets/strix-nihat-ziya.js?v=6";
         document.body.appendChild(sc);
       }
     })();

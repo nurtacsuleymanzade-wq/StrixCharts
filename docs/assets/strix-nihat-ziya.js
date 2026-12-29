@@ -694,9 +694,16 @@
       vis.push({ x: x, r: r });
     }
     if (!vis.length) return;
-    var bw = Math.max(3, Math.min(11, (vis.length > 1 ? Math.abs(vis[1].x - vis[0].x) * 0.72 : 6)));
+    var spacing = vis.length > 1 ? Math.abs(vis[1].x - vis[0].x) : 6;
+      var bw = Math.max(1, Math.min(11, spacing * 0.72));
     var boxH = (1.0 / maxRatio) * (h - 14);
     var boxTop = h - boxH - 4;
+    if (spacing < 4) {
+      ctx.strokeStyle = "rgba(226,232,240,0.55)";
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(0, boxTop + 0.5); ctx.lineTo(w, boxTop + 0.5); ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     for (var j = 0; j < vis.length; j++) {
       var b = vis[j];
@@ -706,9 +713,11 @@
       ctx.fillStyle = col;
       ctx.fillRect(b.x - bw / 2, h - bh - 4, bw, bh);
       // Hollow box = 30-session same-time average (1.0x)
-      ctx.strokeStyle = "rgba(226,232,240,0.45)";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(b.x - bw / 2 + 0.5, boxTop + 0.5, bw - 1, boxH);
+      if (spacing >= 4) {
+        ctx.strokeStyle = "rgba(226,232,240,0.45)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(b.x - bw / 2 + 0.5, boxTop + 0.5, bw - 1, boxH);
+      }
     }
     var lastR = vis[vis.length - 1].r;
     var stateTxt = lastR >= 1.4 ? "Çok Yüksek (Kırmızı)" : (lastR >= 1.0 ? "Ortalama Üstü (Turuncu)" : (lastR >= 0.65 ? "Ortalama Altı (Mavi)" : "Düşük Katılım (Sarı)"));
