@@ -395,3 +395,7 @@
 
 #stx-nz-dock { overflow-y: auto; overflow-x: hidden; pointer-events: auto; }
 #stx-nz-dock .stx-nz-dock-bar { position: sticky; top: 0; z-index: 2; }
+
+/* Overlay canvas must sit above the chart's own canvases (z-index 1-2) */
+#chart canvas.stx-nz-overlay { z-index: 7; }
+.stx-nz-pane-body, .stx-nz-pane-body.tall { min-height: 70px; }
