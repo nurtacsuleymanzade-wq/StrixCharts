@@ -527,8 +527,14 @@
     if (collapsed) h = barH;
     else {
       var cap = Math.round(wrapH * 0.38);
-      var per = Math.max(30, Math.min(84, Math.floor((cap - barH - 27 * on.length) / on.length)));
-      h = Math.min(cap, barH + on.length * (per + 3));
+      var heads = 0;
+      on.forEach(function (id) {
+        var pn = nzPanes[id];
+        var hh = pn ? pn.wrap.querySelector(".stx-nz-pane-h") : null;
+        heads += (hh ? hh.offsetHeight : 22) + 4;
+      });
+      var per = Math.max(24, Math.min(84, Math.floor((cap - barH - heads) / on.length)));
+      h = Math.min(cap, barH + heads + on.length * per);
       on.forEach(function (id) {
         if (nzPanes[id]) nzPanes[id].body.style.height = per + "px";
       });
