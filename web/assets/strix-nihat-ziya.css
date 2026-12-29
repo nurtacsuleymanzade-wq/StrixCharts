@@ -393,3 +393,5 @@
 }
 .stx-nz-anchor-row { margin: 4px 0 2px; }
 
+#stx-nz-dock { overflow-y: auto; overflow-x: hidden; pointer-events: auto; }
+#stx-nz-dock .stx-nz-dock-bar { position: sticky; top: 0; z-index: 2; }

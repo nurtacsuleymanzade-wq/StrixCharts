@@ -533,7 +533,7 @@
         var hh = pn ? pn.wrap.querySelector(".stx-nz-pane-h") : null;
         heads += (hh ? hh.offsetHeight : 22) + 4;
       });
-      var per = Math.max(24, Math.min(84, Math.floor((cap - barH - heads) / on.length)));
+      var per = Math.max(40, Math.min(84, Math.floor((cap - barH - heads) / on.length)));
       h = Math.min(cap, barH + heads + on.length * per);
       on.forEach(function (id) {
         if (nzPanes[id]) nzPanes[id].body.style.height = per + "px";
