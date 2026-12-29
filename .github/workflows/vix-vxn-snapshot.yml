@@ -1,0 +1,38 @@
+name: VIX-VXN snapshot
+on:
+  schedule:
+    - cron: "30 23 * * 1-5"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Cboe daily closes
+        run: |
+          python3 - <<'PY'
+          import csv, io, json, datetime, urllib.request
+          out = {"source": "Cboe Global Indices daily prices (cdn.cboe.com)", "updated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+          for s in ["VIX", "VXN"]:
+              req = urllib.request.Request(f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{s}_History.csv", headers={"User-Agent": "Mozilla/5.0"})
+              txt = urllib.request.urlopen(req, timeout=60).read().decode()
+              rows = []
+              rd = csv.reader(io.StringIO(txt)); next(rd)
+              for r in rd:
+                  if len(r) < 5: continue
+                  m, d, y = r[0].split("/")
+                  rows.append([f"{y}-{m}-{d}", round(float(r[4]), 2)])
+              if len(rows) < 100: raise SystemExit(s + " too short")
+              out[s] = rows[-400:]
+          for dst in ["docs/data/vix-vxn.json", "web/data/vix-vxn.json"]:
+              json.dump(out, open(dst, "w"), separators=(",", ":"))
+          PY
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f docs/data/vix-vxn.json web/data/vix-vxn.json
+          git diff --cached --quiet || git commit -m "Update VIX/VXN snapshot from Cboe"
+          git push

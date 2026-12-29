@@ -13,18 +13,25 @@
     // Öncelikli Fiyat Altı Paneller
     { id: "vpr",          sec: "panes",    label: "VPR — Hacim / Aralık",                col: "#22c55e", tag: "Yaklaşık", approx: true,  desc: "Hareketin hacmi / fiyat aralığı, 20 mum ortalamasına oranlanır (>1 kalın, <1 ince likidite)" },
     { id: "dkap",         sec: "panes",    label: "Katılım Döngüsü (DKAP)",              col: "#f97316", tag: "Yaklaşık", approx: true,  desc: "Mum hacmi vs son 30 seansın aynı saat dilimi ortalaması (boş kutu = ortalama)" },
-    { id: "dvol",         sec: "panes",    label: "DVOL Paneli (Deribit)",               col: "#a855f7", tag: "BTC/ETH",  approx: false, desc: "Deribit canlı & geçmiş DVOL endeksi (VIX/VXN tarayıcı CORS kısıtı nedeniyle hariç)" },
+    { id: "dvol",         sec: "panes",    label: "DVOL (Deribit) + VIX / VXN",          col: "#a855f7", tag: "BTC/ETH",  approx: false, desc: "Deribit DVOL (BTC/ETH) ile Cboe VIX ve VXN günlük kapanışları yan yana" },
     { id: "basis_oi",     sec: "panes",    label: "Basis, OI Geçmişi & CFTC COT",        col: "#38bdf8", tag: "Veri",     approx: false, desc: "Perp-Index basis, Binance OI geçmişi ve haftalık CME Bitcoin CFTC COT" },
+    { id: "multi_ex",     sec: "panes",    label: "Çoklu Borsa Hacim & CVD",              col: "#f472b6", tag: "Yaklaşık", approx: true,  desc: "Binance, Bybit, OKX ve Coinbase saatlik hacmi (USD) ve Binance vadeli CVD; yalnızca açıkken yüklenir" },
     // Grafik Üstü İşaretler
     { id: "econ_cal",     sec: "overlays", label: "Ekonomik Takvim (CPI / PPI / Fed)",   col: "#ef4444", tag: "Resmi",    approx: false, desc: "Resmi BLS (CPI, PPI — 08:30 NY) ve Fed (FOMC — 14:00 NY) 2026–2027 tarihleri" },
     { id: "gm0930",       sec: "overlays", label: "09:30 NY Generative Model (BTC)",     col: "#facc15", tag: "Görsel",   approx: false, desc: "09:30 NY açılışı, Generate (G), Manipülasyon (M) ve 09:30–10:00 momentum penceresi" },
     { id: "sessions",     sec: "overlays", label: "Seans Profilleri (Asya/Lon/NY + IB)", col: "#60a5fa", tag: "DST",      approx: false, desc: "Yaz/kış saati uyumlu Asya, Londra, NY seans POC/VAH/VAL ve ilk 60 dk Initial Balance" },
     { id: "dev_profile",  sec: "overlays", label: "Gelişen POC/VA, Şekil & Tek Baskı",   col: "#14b8a6", tag: "AMT",      approx: false, desc: "Gelişen POC/VAH/VAL, profil şekli (D/P/b/Çift/Trend), Single Prints ve Unfinished Auction" },
     { id: "htf_vwap",     sec: "overlays", label: "Haftalık & Aylık VWAP",               col: "#e879f9", tag: "VWAP",     approx: false, desc: "Pazartesi 00:00 UTC haftalık ve ayın 1'i 00:00 UTC aylık VWAP çizgileri" },
+    { id: "composite",    sec: "overlays", label: "Çok Günlü Kompozit Profil (5 gün)",   col: "#a3e635", tag: "Profil",   approx: false, desc: "Son 5 tamamlanmış UTC günün birleşik hacim profili: POC, VAH, VAL" },
+    { id: "anchored",     sec: "overlays", label: "Çapalı Profil (Anchored)",             col: "#fbbf24", tag: "Tıkla",    approx: false, desc: "Grafikte bir muma tıkla; o mumdan şu ana kadarki hacim profili çizilir" },
+    { id: "tpo",          sec: "overlays", label: "TPO / Market Profile (30 dk)",         col: "#818cf8", tag: "TPO",      approx: true,  desc: "Son günlerin 30 dakikalık TPO harfleri, TPO POC ve değer alanı" },
+    { id: "auction",      sec: "overlays", label: "Açık Artırma: Gün Tipi, Değer Göçü, Failed/Finished", col: "#fb7185", tag: "AMT", approx: true, desc: "Gün tipi, POC/değer göçü, failed auction ve finished/unfinished auction işaretleri" },
+    { id: "aggr_shift",   sec: "overlays", label: "Agresyon Değişimi (Aggression Shift)", col: "#2dd4bf", tag: "Delta",    approx: true,  desc: "Delta yönünün belirgin şekilde tersine döndüğü mumlar" },
+    { id: "imb_vwap",     sec: "overlays", label: "Imbalance + VWAP Çakışması",          col: "#facc15", tag: "VWAP",     approx: true,  desc: "Günlük VWAP'a yakın, tek yönlü agresyonun baskın olduğu mumlar" },
     // Canlı Akış & Analiz Kartları
     { id: "vol_regime",   sec: "cards",    label: "Volatilite Rejimi & Duyarlılık",      col: "#fb923c", tag: "Yaklaşık", approx: true,  desc: "Yıllık gerçekleşen volatilite değişimi + DVOL vs fiyat korku/güven duyarlılığı" },
     { id: "tape_iceberg", sec: "cards",    label: "Tape (Time & Sales) & Iceberg",       col: "#2dd4bf", tag: "Canlı WS", approx: true,  desc: "Canlı Binance aggTrade akışı ve aynı fiyatta tekrarlanan olası iceberg emirleri" },
-    { id: "opt_extra",    sec: "cards",    label: "Deribit Skew, Vade & Olağandışı",     col: "#c084fc", tag: "BTC/ETH",  approx: false, desc: "Deribit OTM Put/Call IV skew, yaklaşan vade yoğunluğu ve yüksek hacimli kontratlar" }
+    { id: "opt_extra",    sec: "cards",    label: "Deribit Skew, Vanna/Charm, Net Drift, Vade", col: "#c084fc", tag: "Yaklaşık", approx: true, desc: "IV skew, Black-Scholes vanna/charm (GEX ile aynı dealer varsayımı), opsiyon işlemlerinden net drift, vade yoğunluğu" }
   ];
 
   var nzDef = { basisTab: "basis", tapeMinUsd: 10000 };
@@ -278,6 +285,9 @@
       var callIvSum = 0, callIvW = 0, putIvSum = 0, putIvW = 0;
       var byExp = {};
       var unusual = [];
+      var vannaSum = 0, charmSum = 0;
+      var MON = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+      function npdf(x) { return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI); }
       for (var i = 0; i < list.length; i++) {
         var it = list[i];
         var parts = String(it.instrument_name || "").split("-");
@@ -295,6 +305,23 @@
           var ratio = strike / spot;
           if (cp === "C" && ratio >= 1.05 && ratio <= 1.18) { callIvSum += iv * oi; callIvW += oi; }
           if (cp === "P" && ratio <= 0.95 && ratio >= 0.82) { putIvSum += iv * oi; putIvW += oi; }
+        }
+        // Vanna / charm (Black-Scholes, r = 0), dealer sign: calls +, puts − (same convention as GEX)
+        var em = /^([0-9]{1,2})([A-Z]{3})([0-9]{2})$/.exec(exp);
+        var S = Number(it.underlying_price) || spot;
+        if (em && S > 0 && strike > 0 && iv > 1 && oi > 0) {
+          var expMs = Date.UTC(2000 + Number(em[3]), MON[em[2]], Number(em[1]), 8, 0, 0);
+          var T = (expMs - Date.now()) / (365 * 86400000);
+          if (T > 0) {
+            var sig = iv / 100, sq = sig * Math.sqrt(T);
+            var d1 = (Math.log(S / strike) + 0.5 * sig * sig * T) / sq;
+            var d2 = d1 - sq;
+            var vanna = npdf(d1) * (-d2 / sig);
+            var charm = -npdf(d1) * (-d2 / (2 * T));
+            var sgn = cp === "C" ? 1 : -1;
+            vannaSum += sgn * vanna * oi * S * 0.01;
+            charmSum += sgn * charm * oi / 365;
+          }
         }
         if (vol > 20 && oi > 0) {
           unusual.push({ name: it.instrument_name, cp: cp, vol: vol, oi: oi, voi: vol / Math.max(oi, 1), iv: iv });
@@ -314,6 +341,8 @@
         topExps: exps.slice(0, 5),
         unusual: unusual.slice(0, 6),
         count: list.length,
+        vanna: vannaSum,
+        charm: charmSum,
         err: null
       };
     } catch (e) {
@@ -442,15 +471,73 @@
   }
 
   // ------------------------------------------------------------------ Sub-Pane Dock Helpers
+  var nzDockBar = null;
+  var nzLayoutSig = "";
   function ensureDock() {
     if (nzDock) return nzDock;
     var chartEl = document.getElementById("chart");
-    if (!chartEl) return null;
+    if (!chartEl || !chartEl.parentElement) return null;
     nzDock = document.createElement("div");
     nzDock.id = "stx-nz-dock";
     nzDock.className = "hidden";
-    chartEl.appendChild(nzDock);
+    nzDockBar = document.createElement("div");
+    nzDockBar.className = "stx-nz-dock-bar";
+    nzDockBar.innerHTML = "<span>Nihat &amp; Ziya panelleri</span><button type='button' data-nz-collapse></button>";
+    nzDockBar.querySelector("button").addEventListener("click", function () {
+      nzCfg.dockCollapsed = !nzCfg.dockCollapsed; nzSave(); nzLayoutSig = ""; layoutDock(); syncAllVisibility();
+    });
+    nzDock.appendChild(nzDockBar);
+    // Sibling of #chart so the chart area itself can shrink and candles stay fully visible.
+    chartEl.parentElement.appendChild(nzDock);
     return nzDock;
+  }
+
+  function priceScaleW() {
+    try {
+      var o = B.of();
+      var w = o && o.chart ? o.chart.priceScale("right").width() : 0;
+      return w > 20 ? w : 64;
+    } catch (e) { return 64; }
+  }
+
+  // Reserve space under the chart for the dock (max ~38% of the chart area), keep panes aligned with candles.
+  function layoutDock() {
+    var chartEl = document.getElementById("chart");
+    if (!chartEl) return;
+    var wrap = chartEl.parentElement;
+    var paneIds = ["vpr", "dkap", "dvol", "basis_oi", "multi_ex"];
+    var on = paneIds.filter(function (id) { return !!nzCfg[id]; });
+    var sig = on.join(",") + "|" + !!nzCfg.dockCollapsed + "|" + (wrap ? wrap.clientHeight : 0) + "|" + priceScaleW();
+    if (sig === nzLayoutSig) return;
+    nzLayoutSig = sig;
+    if (!on.length || !nzDock) {
+      chartEl.style.bottom = "";
+      if (nzDock) nzDock.classList.add("hidden");
+      window.dispatchEvent(new Event("resize"));
+      return;
+    }
+    nzDock.classList.remove("hidden");
+    var collapsed = !!nzCfg.dockCollapsed;
+    nzDock.classList.toggle("collapsed", collapsed);
+    var btn = nzDockBar.querySelector("button");
+    btn.textContent = collapsed ? "▴ Panelleri aç" : "▾ Panelleri gizle";
+    var wrapH = wrap.clientHeight || 600;
+    var barH = 20;
+    var h;
+    if (collapsed) h = barH;
+    else {
+      var cap = Math.round(wrapH * 0.38);
+      var per = Math.max(30, Math.min(84, Math.floor((cap - barH - 27 * on.length) / on.length)));
+      h = Math.min(cap, barH + on.length * (per + 3));
+      on.forEach(function (id) {
+        if (nzPanes[id]) nzPanes[id].body.style.height = per + "px";
+      });
+    }
+    nzDock.style.height = h + "px";
+    nzDock.style.right = priceScaleW() + "px";
+    chartEl.style.bottom = h + "px";
+    window.dispatchEvent(new Event("resize"));
+    vprSig = ""; dkapSig = "";
   }
 
   function ensurePane(id, title, tall, extraBtnsHtml) {
@@ -622,64 +709,103 @@
     p.meta.textContent = "Son: " + lastR.toFixed(2) + "× · " + stateTxt + " · " + hist.sessions + " gün";
   }
 
-  // ------------------------------------------------------------------ 4. DVOL Pane (Deribit)
+  // ------------------------------------------------------------------ 4. DVOL (Deribit) + VIX / VXN pane
+  // VIX/VXN: Cboe daily closes, stored as a same-origin snapshot (docs/data/vix-vxn.json) because
+  // Cboe, FRED and Yahoo do not allow browser requests from other sites.
+  var vixCache = { ts: 0, data: null, err: null, busy: false };
+  async function fetchVix() {
+    if (vixCache.data && Date.now() - vixCache.ts < 3600000) return vixCache;
+    if (vixCache.busy) return vixCache;
+    vixCache.busy = true;
+    try {
+      var r = await fetch("./data/vix-vxn.json", { cache: "no-cache" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      var j = await r.json();
+      vixCache = { ts: Date.now(), data: j, err: null, busy: false };
+    } catch (e) {
+      vixCache = { ts: Date.now(), data: null, err: String(e && e.message || e), busy: false };
+    }
+    if (nzCfg.dvol) renderDvolPane();
+    return vixCache;
+  }
+
+  function dayKeyUtc(sec) { return new Date(sec * 1000).toISOString().slice(0, 10); }
+
+  // x coordinate for a UTC day: the first candle of that day (time aligned with the chart)
+  function dayX(c, ts, dayStr, cache) {
+    if (dayStr in cache) return cache[dayStr];
+    var x = null;
+    for (var i = 0; i < c.t.length; i++) {
+      var k = dayKeyUtc(c.t[i]);
+      if (k === dayStr) { x = ts.timeToCoordinate(c.t[i]); break; }
+      if (k > dayStr) break;
+    }
+    cache[dayStr] = x;
+    return x;
+  }
+
   function renderDvolPane() {
     if (!nzCfg.dvol) return;
-    var p = ensurePane("dvol", "DVOL · Deribit İma Edilen Volatilite", false);
+    var p = ensurePane("dvol", "DVOL (Deribit) + VIX / VXN · günlük", false);
     if (!p) return;
     var sym = B.getSymbol();
     var cur = deribitCurrency(sym);
-    if (!cur) {
-      p.meta.textContent = "VIX/VXN tarayıcı CORS kısıtı nedeniyle yok";
-      p.body.innerHTML = "<div class='stx-nz-empty'>" + B.pnEsc(sym) + " için Deribit DVOL opsiyon verisi yok (yalnızca BTC ve ETH desteklenir).</div>";
-      p.cvs = null;
-      return;
-    }
+    var o = B.of(), c = B.getCandles();
+    if (!vixCache.data && !vixCache.err) fetchVix();
+    var d = cur ? dvolCache[cur] : null;
+    if (cur && !d) { fetchDvol(cur); }
     if (!p.cvs) { p.body.innerHTML = "<canvas></canvas>"; p.cvs = p.body.querySelector("canvas"); }
-    var d = dvolCache[cur];
-    if (!d) { fetchDvol(cur); p.meta.textContent = "Deribit " + cur + " DVOL yükleniyor…"; return; }
-    if (!d.data || !d.data.length) { p.meta.textContent = "DVOL verisi alınamadı: " + (d.err || "boş"); return; }
-
+    if (!o || !o.chart || !c) { p.meta.textContent = "Grafik mumu bekleniyor…"; return; }
+    var ts = o.chart.timeScale();
     var sc = prepPaneCanvas(p.cvs);
     if (!sc) return;
     var ctx = sc.ctx, w = sc.w, h = sc.h;
-    var arr = d.data; // [[ms, o, h, l, c], ...]
-    var lo = Infinity, hi = -Infinity;
-    for (var i = 0; i < arr.length; i++) {
-      if (arr[i][4] < lo) lo = arr[i][4];
-      if (arr[i][4] > hi) hi = arr[i][4];
+    var xc = {};
+    var series = [];
+    if (d && d.data && d.data.length) {
+      series.push({ name: cur + " DVOL", col: "#a855f7", pts: d.data.map(function (r) { return [dayKeyUtc(Math.floor(r[0] / 1000)), r[4]]; }) });
     }
-    if (!(hi > lo)) { hi += 1; lo -= 1; }
-    var pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
-
-    ctx.beginPath();
-    for (var j = 0; j < arr.length; j++) {
-      var x = (j / Math.max(1, arr.length - 1)) * (w - 42) + 4;
-      var y = h - 10 - ((arr[j][4] - lo) / (hi - lo)) * (h - 20);
-      if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    var vx = vixCache.data;
+    if (vx && Array.isArray(vx.VIX)) series.push({ name: "VIX", col: "#f87171", pts: vx.VIX });
+    if (vx && Array.isArray(vx.VXN)) series.push({ name: "VXN", col: "#38bdf8", pts: vx.VXN });
+    if (!series.length) {
+      p.meta.textContent = (cur && d && d.err ? "DVOL alınamadı · " : "") + (vixCache.err ? "VIX/VXN verisi alınamadı" : "Yükleniyor…");
+      return;
     }
-    ctx.strokeStyle = "#a855f7";
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Fill area under curve
-    ctx.lineTo(w - 38, h - 8);
-    ctx.lineTo(4, h - 8);
-    ctx.closePath();
-    ctx.fillStyle = "rgba(168,85,247,0.14)";
-    ctx.fill();
-
-    // Right labels
-    var last = arr[arr.length - 1][4];
-    var prev7 = arr[Math.max(0, arr.length - 8)][4];
-    var chg7 = last - prev7;
-    ctx.fillStyle = "#e2e8f0";
-    ctx.font = "700 10px Inter,sans-serif";
-    ctx.fillText(last.toFixed(1), w - 34, 14);
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "600 9px Inter,sans-serif";
-    ctx.fillText(lo.toFixed(0), w - 34, h - 8);
-    p.meta.textContent = cur + " DVOL: " + last.toFixed(2) + " (7g: " + (chg7 >= 0 ? "+" : "") + chg7.toFixed(2) + ") · VIX/VXN CORS nedeniyle hariç";
+    var legend = [];
+    series.forEach(function (sr) {
+      var vis = [];
+      for (var i = 0; i < sr.pts.length; i++) {
+        var x = dayX(c, ts, sr.pts[i][0], xc);
+        if (x == null) continue;
+        vis.push([x, sr.pts[i][1]]);
+      }
+      var lastPt = sr.pts[sr.pts.length - 1];
+      legend.push({ name: sr.name, col: sr.col, v: lastPt[1] });
+      if (vis.length < 2) return;
+      var lo = Infinity, hi = -Infinity;
+      vis.forEach(function (q) { if (q[1] < lo) lo = q[1]; if (q[1] > hi) hi = q[1]; });
+      if (!(hi > lo)) { hi += 1; lo -= 1; }
+      ctx.beginPath();
+      vis.forEach(function (q, k) {
+        var y = h - 6 - ((q[1] - lo) / (hi - lo)) * (h - 14);
+        if (k === 0) ctx.moveTo(q[0], y); else ctx.lineTo(q[0], y);
+      });
+      ctx.strokeStyle = sr.col; ctx.lineWidth = 1.5; ctx.stroke();
+    });
+    ctx.font = "700 9.5px Inter,sans-serif";
+    var lx = 6;
+    legend.forEach(function (g) {
+      var txt = g.name + " " + Number(g.v).toFixed(2);
+      ctx.fillStyle = g.col;
+      ctx.fillRect(lx, 5, 8, 3);
+      ctx.fillText(txt, lx + 11, 11);
+      lx += ctx.measureText(txt).width + 24;
+    });
+    var vDate = vx && vx.VIX && vx.VIX.length ? vx.VIX[vx.VIX.length - 1][0] : "";
+    var note = cur ? "" : " · " + sym + " için DVOL yok (yalnızca BTC/ETH)";
+    p.meta.textContent = "Her çizgi kendi ölçeğinde · VIX/VXN: Cboe günlük kapanış" + (vDate ? " (" + vDate + ")" : "") + note +
+      (vixCache.err ? " · VIX/VXN verisi alınamadı" : "");
   }
 
   // ------------------------------------------------------------------ 6. Basis, OI History & CFTC COT Pane
@@ -760,10 +886,13 @@
       ctx.setLineDash([]);
     }
     ctx.beginPath();
+    var startedB = false;
     for (var j = 0; j < series.length; j++) {
-      var x = (j / Math.max(1, series.length - 1)) * (w - 54) + 4;
+      var xo = B.of();
+      var x = xo && xo.chart ? xo.chart.timeScale().timeToCoordinate(series[j].t) : null;
+      if (x == null) { startedB = false; continue; }
       var y = h - 10 - ((series[j].v - lo) / (hi - lo)) * (h - 20);
-      if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      if (!startedB) { ctx.moveTo(x, y); startedB = true; } else ctx.lineTo(x, y);
     }
     ctx.strokeStyle = col;
     ctx.lineWidth = 1.6;
@@ -794,7 +923,9 @@
     el.innerHTML =
       "<div class='stx-nz-card-h'><span>" + title + "</span><button type='button' data-x>×</button></div>" +
       "<div class='stx-nz-card-b' data-b></div>";
-    document.body.appendChild(el);
+    var host = document.getElementById("chart") || document.body;
+    host.appendChild(el);
+    el.dataset.slot = String(Object.keys(nzCards).length);
     el.querySelector("[data-x]").addEventListener("click", function () {
       nzCfg[id] = false; nzSave(); syncMenuCheckboxes(); syncAllVisibility();
     });
@@ -803,9 +934,11 @@
     hdr.addEventListener("mousedown", function (e) {
       if (e.target.tagName === "BUTTON") return;
       var sx = e.clientX, sy = e.clientY, r = el.getBoundingClientRect();
+      var hr = (el.offsetParent || document.body).getBoundingClientRect();
       function mv(ev) {
-        el.style.left = Math.max(8, Math.min(window.innerWidth - 120, r.left + ev.clientX - sx)) + "px";
-        el.style.top = Math.max(44, Math.min(window.innerHeight - 60, r.top + ev.clientY - sy)) + "px";
+        var maxL = Math.max(4, hr.width - 80), maxT = Math.max(4, hr.height - 40);
+        el.style.left = Math.max(4, Math.min(maxL, r.left - hr.left + ev.clientX - sx)) + "px";
+        el.style.top = Math.max(4, Math.min(maxT, r.top - hr.top + ev.clientY - sy)) + "px";
       }
       function up() { window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up); }
       window.addEventListener("mousemove", mv); window.addEventListener("mouseup", up);
@@ -817,7 +950,7 @@
   // ------------------------------------------------------------------ 5. Volatility Regime & Sensitivity Card
   function renderVolCard() {
     if (!nzCfg.vol_regime) return;
-    var card = ensureCard("vol_regime", "Volatilite Rejimi & Duyarlılık (Yaklaşık)", 16, 92);
+    var card = ensureCard("vol_regime", "Volatilite Rejimi & Duyarlılık (Yaklaşık)", 12, 10);
     card.el.classList.remove("hidden");
     var sym = B.getSymbol();
     var cur = deribitCurrency(sym);
@@ -909,7 +1042,7 @@
   // ------------------------------------------------------------------ 9. Tape & Iceberg Card
   function renderTapeCard() {
     if (!nzCfg.tape_iceberg) return;
-    var card = ensureCard("tape_iceberg", "Tape (Time & Sales) & Iceberg", 16, 360);
+    var card = ensureCard("tape_iceberg", "Tape (Time & Sales) & Iceberg", 12, 250);
     card.el.classList.remove("hidden");
     var sym = B.getSymbol();
     var st = (tapeWs && tapeWs.readyState === 1) ? "Canlı" : "Bağlanıyor…";
@@ -945,7 +1078,7 @@
   // ------------------------------------------------------------------ Extra: Deribit Options Skew & Expiries Card
   function renderOptCard() {
     if (!nzCfg.opt_extra) return;
-    var card = ensureCard("opt_extra", "Deribit Opsiyon Skew, Vade & Akış", 340, 92);
+    var card = ensureCard("opt_extra", "Deribit Skew · Vanna/Charm · Net Drift (Yaklaşık)", 340, 10);
     card.el.classList.remove("hidden");
     var sym = B.getSymbol();
     var cur = deribitCurrency(sym);
@@ -966,12 +1099,56 @@
       return "<div class='stx-nz-kv'><span>" + u.name + "</span><b>Hac:" + u.vol.toFixed(0) + " · IV:" + u.iv.toFixed(0) + "%</b></div>";
     }).join("");
 
+    var dr = driftCache[cur];
+    if (!dr || Date.now() - dr.ts > 120000) fetchNetDrift(cur);
+    function fm(v) { var a = Math.abs(v); var t = a >= 1e9 ? (a / 1e9).toFixed(2) + "B" : (a >= 1e6 ? (a / 1e6).toFixed(2) + "M" : (a >= 1e3 ? (a / 1e3).toFixed(1) + "K" : a.toFixed(0))); return (v < 0 ? "−" : "") + t; }
+    var driftHtml = "";
+    if (dr && !dr.err && dr.n) {
+      var net = dr.bull - dr.bear;
+      var hrs = dr.oldest ? ((Date.now() - dr.oldest) / 3600000).toFixed(1) : "?";
+      driftHtml = "<div class='stx-nz-sec'>Net Drift (son " + dr.n + " opsiyon işlemi, ~" + hrs + " saat)</div>" +
+        "<div class='stx-nz-kv'><span>Boğa yönlü / Ayı yönlü</span><b>$" + fm(dr.bull) + " / $" + fm(dr.bear) + "</b></div>" +
+        "<div class='stx-nz-kv'><span>Net</span><b style='color:" + (net >= 0 ? "#34d399" : "#fb7185") + "'>" + (net >= 0 ? "+" : "") + "$" + fm(net) + "</b></div>";
+    } else driftHtml = "<div class='stx-nz-note'>Net drift " + (dr && dr.err ? "alınamadı" : "yükleniyor…") + "</div>";
+    var greekHtml = "<div class='stx-nz-sec'>Vanna / Charm (Black-Scholes, yaklaşık)</div>" +
+      "<div class='stx-nz-kv'><span>Net Vanna (1 vol puanı başına)</span><b>$" + fm(d.vanna || 0) + "</b></div>" +
+      "<div class='stx-nz-kv'><span>Net Charm (1 gün başına delta)</span><b>" + fm(d.charm || 0) + " " + cur + "</b></div>";
     card.body.innerHTML =
       "<div class='stx-nz-kv'><span>OTM Put IV / Call IV</span><b>" + (d.putIv ? d.putIv.toFixed(1) + "%" : "—") + " / " + (d.callIv ? d.callIv.toFixed(1) + "%" : "—") + "</b></div>" +
       "<div class='stx-nz-kv'><span>IV Skew (Put − Call)</span><b>" + skewTxt + "</b></div>" +
+      greekHtml + driftHtml +
       "<div class='stx-nz-sec'>En Yoğun Vade Günleri (OI)</div>" + expHtml +
       "<div class='stx-nz-sec'>Yüksek Hacimli Kontratlar (24s)</div>" + (unuHtml || "<div class='stx-nz-note'>Yüksek hacimli tekil kontrat yok.</div>") +
-      "<div class='stx-nz-note'>Not: GEX, Call/Put Wall ve Gamma Flip üst çubuktaki mevcut GEX aracındadır.</div>";
+      "<div class='stx-nz-note'>Yaklaşık: Vanna/Charm GEX ile aynı dealer varsayımını kullanır (call +, put −). Net drift işlem yönünden türetilir. GEX, Call/Put Wall ve Gamma Flip üst çubuktaki GEX aracındadır.</div>";
+  }
+
+  // Net drift (approx): last public Deribit option trades. Bullish = call buys + put sells; bearish = call sells + put buys.
+  var driftCache = {};
+  async function fetchNetDrift(cur) {
+    if (!cur) return null;
+    var hit = driftCache[cur];
+    if (hit && Date.now() - hit.ts < 120000) return hit;
+    try {
+      var r = await fetch("https://www.deribit.com/api/v2/public/get_last_trades_by_currency?currency=" + cur + "&kind=option&count=1000&sorting=desc");
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      var j = await r.json();
+      var tr = (j && j.result && j.result.trades) || [];
+      var bull = 0, bear = 0, n = 0, oldest = null;
+      tr.forEach(function (t) {
+        var cp = String(t.instrument_name || "").slice(-1);
+        var usd = (Number(t.amount) || 0) * (Number(t.index_price) || 0);
+        var buy = t.direction === "buy";
+        var isBull = (cp === "C" && buy) || (cp === "P" && !buy);
+        if (isBull) bull += usd; else bear += usd;
+        n++;
+        if (oldest == null || t.timestamp < oldest) oldest = t.timestamp;
+      });
+      driftCache[cur] = { ts: Date.now(), bull: bull, bear: bear, n: n, oldest: oldest, err: null };
+    } catch (e) {
+      driftCache[cur] = { ts: Date.now(), err: String(e && e.message || e) };
+    }
+    if (nzCfg.opt_extra) renderOptCard();
+    return driftCache[cur];
   }
 
   // ------------------------------------------------------------------ Chart Canvas Overlays
@@ -979,7 +1156,7 @@
     if (!nzCanvas) return;
     var chartEl = document.getElementById("chart");
     if (!chartEl) return;
-    var anyOverlay = nzCfg.econ_cal || nzCfg.gm0930 || nzCfg.sessions || nzCfg.dev_profile || nzCfg.htf_vwap || (nzCfg.tape_iceberg && iceLevels.length > 0);
+    var anyOverlay = nzCfg.econ_cal || nzCfg.gm0930 || nzCfg.sessions || nzCfg.dev_profile || nzCfg.htf_vwap || nzCfg.composite || nzCfg.anchored || nzCfg.tpo || nzCfg.auction || nzCfg.aggr_shift || nzCfg.imb_vwap || (nzCfg.tape_iceberg && iceLevels.length > 0);
     if (!anyOverlay) {
       if (nzCanvas.width) { nzCanvas.getContext("2d").clearRect(0, 0, nzCanvas.width, nzCanvas.height); nzCanvas.width = 0; }
       return;
@@ -1034,6 +1211,12 @@
 
     // Extra: Weekly & Monthly VWAP
     if (nzCfg.htf_vwap) drawHtfVwap(ctx, c, ts, series, w, h, rightEdge);
+    if (nzCfg.composite) drawComposite(ctx, c, ts, series, rightEdge);
+    if (nzCfg.anchored) drawAnchored(ctx, c, ts, series, rightEdge);
+    if (nzCfg.tpo) drawTpo(ctx, c, ts, series, rightEdge);
+    if (nzCfg.auction) drawAuction(ctx, c, ts, series, rightEdge, h);
+    if (nzCfg.aggr_shift) drawAggrShift(ctx, c, ts, series);
+    if (nzCfg.imb_vwap) drawImbVwap(ctx, c, ts, series);
 
     // 9. Iceberg markers on chart
     if (nzCfg.tape_iceberg && iceLevels.length) {
@@ -1407,6 +1590,381 @@
     ctx.restore();
   }
 
+
+  // ================================================================== v2 additions
+  function nzEsc(x) { return B.pnEsc(String(x)); }
+
+  // ---------- Anchored profile: click a candle to anchor ----------
+  var anchorT = null;
+  var anchorArm = false;
+  function setupAnchorClick() {
+    var chartEl = document.getElementById("chart");
+    if (!chartEl || chartEl.dataset.nzAnchor) return;
+    chartEl.dataset.nzAnchor = "1";
+    chartEl.addEventListener("click", function (ev) {
+      if (!nzCfg.anchored || !anchorArm) return;
+      var o = B.of(); if (!o || !o.chart) return;
+      var rect = chartEl.getBoundingClientRect();
+      var t = o.chart.timeScale().coordinateToTime(ev.clientX - rect.left);
+      if (typeof t === "number") { anchorT = t; anchorArm = false; chartEl.style.cursor = ""; drawOverlays(); }
+    }, true);
+  }
+
+  function profileOf(bars, nb) { return quickProfile(bars, nb || 40); }
+
+  function drawProfileRight(ctx, series, prof, rightEdge, col, label, maxW) {
+    if (!prof) return;
+    var mx = 0;
+    for (var i = 0; i < prof.nb; i++) if (prof.bins[i] > mx) mx = prof.bins[i];
+    if (!(mx > 0)) return;
+    for (var j = 0; j < prof.nb; j++) {
+      var y1 = series.priceToCoordinate(prof.lo + (j + 1) * prof.step);
+      var y2 = series.priceToCoordinate(prof.lo + j * prof.step);
+      if (y1 == null || y2 == null) continue;
+      var bw = (prof.bins[j] / mx) * maxW;
+      var inVa = (prof.lo + (j + 0.5) * prof.step) <= prof.vah && (prof.lo + (j + 0.5) * prof.step) >= prof.val;
+      ctx.fillStyle = B.hexToRgba(col, inVa ? 0.42 : 0.2);
+      ctx.fillRect(rightEdge - bw, Math.min(y1, y2), bw, Math.max(1, Math.abs(y2 - y1) - 0.5));
+    }
+    var yp = series.priceToCoordinate(prof.poc);
+    if (yp != null) {
+      ctx.fillStyle = col; ctx.font = "700 9.5px Inter,sans-serif";
+      ctx.fillText(label + " POC " + B.fmtPrice(prof.poc), rightEdge - maxW, yp - 3);
+    }
+  }
+
+  function drawComposite(ctx, c, ts, series, rightEdge) {
+    var n = c.t.length;
+    var lastDay = Math.floor(c.t[n - 1] / 86400);
+    var bars = [];
+    for (var i = 0; i < n; i++) {
+      var d = Math.floor(c.t[i] / 86400);
+      if (d < lastDay && d >= lastDay - 5) bars.push({ h: c.h[i], l: c.l[i], v: c.v[i] });
+    }
+    if (bars.length < 10) return;
+    var prof = profileOf(bars, 48);
+    ctx.save();
+    drawProfileRight(ctx, series, prof, rightEdge - 4, "#a3e635", "Kompozit 5g", 120);
+    if (prof) {
+      [prof.vah, prof.val].forEach(function (pp) {
+        var y = series.priceToCoordinate(pp);
+        if (y == null) return;
+        ctx.strokeStyle = "rgba(163,230,53,0.6)"; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(rightEdge - 120, y); ctx.lineTo(rightEdge, y); ctx.stroke();
+      });
+    }
+    ctx.restore();
+  }
+
+  function drawAnchored(ctx, c, ts, series, rightEdge) {
+    ctx.save();
+    if (anchorT == null) {
+      ctx.font = "600 10px Inter,sans-serif";
+      var txt = anchorArm ? "Çapalı profil: başlangıç mumuna tıkla" : "Çapalı profil: menüden 'Çapa seç' ile başlangıç seç";
+      ctx.fillStyle = "rgba(13,18,28,0.85)"; ctx.fillRect(10, 28, ctx.measureText(txt).width + 14, 18);
+      ctx.fillStyle = "#fbbf24"; ctx.fillText(txt, 17, 40);
+      ctx.restore(); return;
+    }
+    var bars = [], i0 = -1;
+    for (var i = 0; i < c.t.length; i++) {
+      if (c.t[i] >= anchorT) { if (i0 < 0) i0 = i; bars.push({ h: c.h[i], l: c.l[i], v: c.v[i] }); }
+    }
+    if (bars.length < 2) { ctx.restore(); return; }
+    var x = ts.timeToCoordinate(c.t[i0]);
+    if (x != null) {
+      ctx.strokeStyle = "rgba(251,191,36,0.8)"; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(x, 20); ctx.lineTo(x, 1e4); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#fbbf24"; ctx.font = "700 9.5px Inter,sans-serif"; ctx.fillText("Çapa", x + 3, 56);
+    }
+    drawProfileRight(ctx, series, profileOf(bars, 48), rightEdge - 130, "#fbbf24", "Çapalı", 110);
+    ctx.restore();
+  }
+
+  // ---------- TPO (30-minute brackets) ----------
+  function drawTpo(ctx, c, ts, series, rightEdge) {
+    var n = c.t.length;
+    var dt = n > 2 ? c.t[1] - c.t[0] : 60;
+    if (dt > 1800) return;
+    var days = {};
+    var order = [];
+    for (var i = 0; i < n; i++) {
+      var d = Math.floor(c.t[i] / 86400);
+      if (!days[d]) { days[d] = []; order.push(d); }
+      days[d].push(i);
+    }
+    var show = order.slice(-3);
+    var letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuv";
+    ctx.save();
+    show.forEach(function (d) {
+      var idx = days[d];
+      var lo = Infinity, hi = -Infinity;
+      idx.forEach(function (i) { if (c.l[i] < lo) lo = c.l[i]; if (c.h[i] > hi) hi = c.h[i]; });
+      if (!(hi > lo)) return;
+      var rows = 40, step = (hi - lo) / rows;
+      var cnt = new Array(rows).fill(0);
+      var lettersByRow = new Array(rows).fill(null).map(function () { return []; });
+      var brackets = {};
+      idx.forEach(function (i) {
+        var b = Math.floor((c.t[i] % 86400) / 1800);
+        var r0 = Math.max(0, Math.min(rows - 1, Math.floor((c.l[i] - lo) / step)));
+        var r1 = Math.max(0, Math.min(rows - 1, Math.floor((c.h[i] - lo) / step)));
+        for (var r = r0; r <= r1; r++) {
+          if (lettersByRow[r].indexOf(b) < 0) { lettersByRow[r].push(b); cnt[r]++; }
+        }
+        brackets[b] = 1;
+      });
+      var pocR = 0;
+      for (var r = 1; r < rows; r++) if (cnt[r] > cnt[pocR]) pocR = r;
+      var total = cnt.reduce(function (a, b) { return a + b; }, 0);
+      var up = pocR, dn = pocR, acc = cnt[pocR];
+      while (acc < total * 0.7 && (up < rows - 1 || dn > 0)) {
+        var vu = up < rows - 1 ? cnt[up + 1] : -1, vd = dn > 0 ? cnt[dn - 1] : -1;
+        if (vu >= vd && up < rows - 1) { up++; acc += cnt[up]; } else if (dn > 0) { dn--; acc += cnt[dn]; } else break;
+      }
+      var x0 = ts.timeToCoordinate(c.t[idx[0]]);
+      if (x0 == null) return;
+      ctx.font = "600 7.5px ui-monospace,monospace";
+      var cw = 5.2;
+      for (var rr = 0; rr < rows; rr++) {
+        var yA = series.priceToCoordinate(lo + (rr + 1) * step), yB = series.priceToCoordinate(lo + rr * step);
+        if (yA == null || yB == null) continue;
+        var y = (yA + yB) / 2 + 2.5;
+        var inVa = rr >= dn && rr <= up;
+        lettersByRow[rr].forEach(function (b, k) {
+          ctx.fillStyle = rr === pocR ? "#facc15" : (inVa ? "rgba(165,180,252,0.95)" : "rgba(129,140,248,0.55)");
+          ctx.fillText(letters[b] || "·", x0 + k * cw, y);
+        });
+      }
+    });
+    ctx.restore();
+  }
+
+  // ---------- Auction context: day type, value migration, failed & finished auction ----------
+  function dayStats(c, d) {
+    var idx = [];
+    for (var i = 0; i < c.t.length; i++) if (Math.floor(c.t[i] / 86400) === d) idx.push(i);
+    if (idx.length < 6) return null;
+    var bars = idx.map(function (i) { return { t: c.t[i], o: c.o[i], h: c.h[i], l: c.l[i], c: c.c[i], v: c.v[i] }; });
+    var prof = quickProfile(bars, 30);
+    if (!prof) return null;
+    var hi = -Infinity, lo = Infinity;
+    bars.forEach(function (b) { if (b.h > hi) hi = b.h; if (b.l < lo) lo = b.l; });
+    // initial balance: first 60 minutes
+    var ibH = -Infinity, ibL = Infinity;
+    bars.forEach(function (b) { if (b.t < bars[0].t + 3600 || b.t < d * 86400 + 3600) { if (b.h > ibH) ibH = b.h; if (b.l < ibL) ibL = b.l; } });
+    return { d: d, idx: idx, bars: bars, prof: prof, hi: hi, lo: lo, ibH: ibH, ibL: ibL, open: bars[0].o, close: bars[bars.length - 1].c, x0: bars[0].t, x1: bars[bars.length - 1].t };
+  }
+
+  function dayType(s) {
+    var rng = s.hi - s.lo, ib = Math.max(s.ibH - s.ibL, 1e-9);
+    var ext = rng / ib;
+    var closePos = (s.close - s.lo) / Math.max(rng, 1e-9);
+    var peaks = 0, avg = 0;
+    for (var i = 0; i < s.prof.nb; i++) avg += s.prof.bins[i];
+    avg /= s.prof.nb;
+    for (var j = 2; j < s.prof.nb - 2; j++) if (s.prof.bins[j] > s.prof.bins[j - 1] && s.prof.bins[j] >= s.prof.bins[j + 1] && s.prof.bins[j] > avg * 1.4) peaks++;
+    if (peaks >= 2) return "Nötr / Çift Dağılım";
+    if (ext >= 2.2 && (closePos > 0.8 || closePos < 0.2)) return "Trend Günü";
+    if (ext >= 1.6) return "Normal Varyasyon";
+    if (ext < 1.15) return "Sıkışık (Non-trend)";
+    return "Normal Gün";
+  }
+
+  function drawAuction(ctx, c, ts, series, rightEdge, h) {
+    var n = c.t.length;
+    var lastDay = Math.floor(c.t[n - 1] / 86400);
+    var firstDay = Math.floor(c.t[0] / 86400);
+    var stats = [];
+    for (var d = Math.max(firstDay, lastDay - 6); d <= lastDay; d++) { var st = dayStats(c, d); if (st) stats.push(st); }
+    if (!stats.length) return;
+    ctx.save();
+    ctx.font = "700 9px Inter,sans-serif";
+    for (var k = 0; k < stats.length; k++) {
+      var s = stats[k], prev = k > 0 ? stats[k - 1] : null;
+      var xa = ts.timeToCoordinate(s.x0), xb = ts.timeToCoordinate(s.x1);
+      if (xb == null || xb < 0 || (xa != null && xa > rightEdge)) continue;
+      var xl = Math.max(2, xa == null ? 2 : xa);
+      var mig = "";
+      if (prev) {
+        var dp = s.prof.poc - prev.prof.poc;
+        var overlap = Math.min(s.prof.vah, prev.prof.vah) - Math.max(s.prof.val, prev.prof.val);
+        var dir = Math.abs(dp) < prev.prof.poc * 0.001 ? "yatay" : (dp > 0 ? "yukarı" : "aşağı");
+        mig = " · Değer " + dir + (overlap <= 0 ? ", örtüşmüyor" : "");
+      }
+      var lbl = dayType(s) + mig;
+      ctx.fillStyle = "rgba(13,18,28,0.78)";
+      var tw = ctx.measureText(lbl).width;
+      ctx.fillRect(xl, h - 40, tw + 8, 13);
+      ctx.fillStyle = "#fda4af";
+      ctx.fillText(lbl, xl + 4, h - 30);
+
+      // Finished / unfinished auction at day's extremes (approx: repeated tests of the extreme)
+      var tol = (s.hi - s.lo) * 0.006;
+      var hiT = 0, loT = 0;
+      s.bars.forEach(function (b) { if (s.hi - b.h <= tol) hiT++; if (b.l - s.lo <= tol) loT++; });
+      var yh = series.priceToCoordinate(s.hi), yl = series.priceToCoordinate(s.lo);
+      var xm = xb;
+      ctx.font = "700 8.5px Inter,sans-serif";
+      if (yh != null && yh > 8) { ctx.fillStyle = hiT >= 2 ? "#fb7185" : "#94a3b8"; ctx.fillText(hiT >= 2 ? "Unfinished ▲" : "Finished ▲", Math.min(xm, rightEdge - 60), yh - 3); }
+      if (yl != null && yl < h - 8) { ctx.fillStyle = loT >= 2 ? "#fb7185" : "#94a3b8"; ctx.fillText(loT >= 2 ? "Unfinished ▼" : "Finished ▼", Math.min(xm, rightEdge - 60), yl + 10); }
+      ctx.font = "700 9px Inter,sans-serif";
+
+      // Failed auction: price trades beyond previous day's VAH/VAL, then a later candle closes back inside
+      if (prev) {
+        var brokeUp = false, brokeDn = false;
+        for (var q = 0; q < s.bars.length; q++) {
+          var b = s.bars[q];
+          if (b.h > prev.prof.vah) brokeUp = true;
+          if (b.l < prev.prof.val) brokeDn = true;
+          if (brokeUp && b.c < prev.prof.vah && b.c > prev.prof.val) {
+            var y = series.priceToCoordinate(b.h), x = ts.timeToCoordinate(b.t);
+            if (x != null && y != null) { ctx.fillStyle = "#fb7185"; ctx.fillText("Failed ▲", x - 16, y - 6); }
+            brokeUp = false;
+          }
+          if (brokeDn && b.c > prev.prof.val && b.c < prev.prof.vah) {
+            var y2 = series.priceToCoordinate(b.l), x2 = ts.timeToCoordinate(b.t);
+            if (x2 != null && y2 != null) { ctx.fillStyle = "#34d399"; ctx.fillText("Failed ▼", x2 - 16, y2 + 12); }
+            brokeDn = false;
+          }
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  // ---------- Aggression shift (approx: delta sign flip with strong delta) ----------
+  function drawAggrShift(ctx, c, ts, series) {
+    if (!c.bv || !c.sv) return;
+    var n = c.t.length;
+    ctx.save();
+    ctx.font = "700 8.5px Inter,sans-serif";
+    for (var i = 4; i < n; i++) {
+      var x = ts.timeToCoordinate(c.t[i]);
+      if (x == null || x < 0) continue;
+      var prevD = 0, prevV = 0;
+      for (var k = i - 3; k < i; k++) { prevD += (c.bv[k] || 0) - (c.sv[k] || 0); prevV += c.v[k] || 0; }
+      var d = (c.bv[i] || 0) - (c.sv[i] || 0);
+      if (!(prevV > 0) || !(c.v[i] > 0)) continue;
+      if (prevD < -0.25 * prevV && d > 0.35 * c.v[i] && c.c[i] > c.o[i]) {
+        var y = series.priceToCoordinate(c.l[i]);
+        if (y != null) { ctx.fillStyle = "#2dd4bf"; ctx.fillText("AS▲", x - 7, y + 12); }
+      } else if (prevD > 0.25 * prevV && d < -0.35 * c.v[i] && c.c[i] < c.o[i]) {
+        var y2 = series.priceToCoordinate(c.h[i]);
+        if (y2 != null) { ctx.fillStyle = "#fb7185"; ctx.fillText("AS▼", x - 7, y2 - 5); }
+      }
+    }
+    ctx.restore();
+  }
+
+  // ---------- Imbalance + VWAP confluence (approx) ----------
+  function drawImbVwap(ctx, c, ts, series) {
+    if (!c.bv || !c.sv) return;
+    var n = c.t.length;
+    var pv = 0, vv = 0, day = -1;
+    ctx.save();
+    for (var i = 0; i < n; i++) {
+      var d = Math.floor(c.t[i] / 86400);
+      if (d !== day) { day = d; pv = 0; vv = 0; }
+      var tp = (c.h[i] + c.l[i] + c.c[i]) / 3;
+      pv += tp * (c.v[i] || 0); vv += c.v[i] || 0;
+      if (!(vv > 0) || !(c.v[i] > 0)) continue;
+      var vw = pv / vv;
+      var x = ts.timeToCoordinate(c.t[i]);
+      if (x == null || x < 0) continue;
+      var near = c.l[i] <= vw && c.h[i] >= vw;
+      var ratio = Math.abs((c.bv[i] || 0) - (c.sv[i] || 0)) / c.v[i];
+      if (near && ratio >= 0.35) {
+        var y = series.priceToCoordinate(vw);
+        if (y == null) continue;
+        ctx.strokeStyle = (c.bv[i] || 0) > (c.sv[i] || 0) ? "rgba(52,211,153,0.95)" : "rgba(251,113,133,0.95)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // ---------- Multi-exchange volume & CVD pane ----------
+  var mxCache = {};
+  async function fetchMultiEx(sym) {
+    var hit = mxCache[sym];
+    if (hit && Date.now() - hit.ts < 180000) return hit;
+    if (busyFlags["mx|" + sym]) return hit || null;
+    busyFlags["mx|" + sym] = true;
+    var base = B.baseAsset(sym);
+    var res = { ts: Date.now(), vol: {}, cvd: {}, notes: [] };
+    async function j(url) { try { var r = await fetch(url); return r.ok ? await r.json() : null; } catch (e) { return null; } }
+    var out = await Promise.all([
+      j("https://fapi.binance.com/fapi/v1/klines?symbol=" + sym + "&interval=1h&limit=168"),
+      j("https://api.bybit.com/v5/market/kline?category=linear&symbol=" + sym + "&interval=60&limit=168"),
+      j("https://www.okx.com/api/v5/market/history-candles?instId=" + base + "-USDT-SWAP&bar=1H&limit=100"),
+      j("https://api.exchange.coinbase.com/products/" + base + "-USD/candles?granularity=3600"),
+      Promise.resolve(null)
+    ]);
+    function add(map, t, v) { map[t] = (map[t] || 0) + v; }
+    if (Array.isArray(out[0])) out[0].forEach(function (k) {
+      var t = Math.floor(k[0] / 1000); add(res.vol, t, (+k[7]) || 0);
+      add(res.cvd, t, 2 * (+k[10] || 0) - (+k[7] || 0));
+    }); else res.notes.push("Binance yok");
+    var by = out[1] && out[1].result && out[1].result.list;
+    if (Array.isArray(by)) by.forEach(function (k) { add(res.vol, Math.floor(+k[0] / 1000), +k[6] || 0); }); else res.notes.push("Bybit yok");
+    if (out[2] && Array.isArray(out[2].data)) out[2].data.forEach(function (k) { add(res.vol, Math.floor(+k[0] / 1000), +k[7] || 0); }); else res.notes.push("OKX yok");
+    if (Array.isArray(out[3])) out[3].forEach(function (k) { add(res.vol, +k[0], (+k[5] || 0) * (+k[4] || 0)); }); else res.notes.push("Coinbase yok");
+    if (out[4] && Array.isArray(out[4].data)) out[4].data.forEach(function (k) { add(res.cvd, Math.floor(+k[0] / 1000), (+k[1] || 0) - (+k[2] || 0)); }); else { /* OKX taker stats are not browser-accessible */ }
+    busyFlags["mx|" + sym] = false;
+    mxCache[sym] = res;
+    return res;
+  }
+
+  function renderMultiExPane() {
+    if (!nzCfg.multi_ex) return;
+    var p = ensurePane("multi_ex", "Çoklu Borsa Hacim & CVD <span class='stx-nz-tag approx'>Yaklaşık · 1s</span>", false);
+    if (!p) return;
+    var sym = B.getSymbol();
+    var d = mxCache[sym];
+    if (!d || Date.now() - d.ts > 180000) { fetchMultiEx(sym).then(function () { if (nzCfg.multi_ex) renderMultiExPane(); }); if (!d) { p.meta.textContent = "Borsa verileri yükleniyor…"; return; } }
+    var o = B.of(), c = B.getCandles();
+    if (!o || !o.chart || !c) return;
+    var ts = o.chart.timeScale();
+    var sc = prepPaneCanvas(p.cvs);
+    if (!sc) return;
+    var ctx = sc.ctx, w = sc.w, h = sc.h;
+    var hours = Object.keys(d.vol).map(Number).sort(function (a, b) { return a - b; });
+    var maxV = 0;
+    hours.forEach(function (t) { if (d.vol[t] > maxV) maxV = d.vol[t]; });
+    var half = h * 0.55;
+    hours.forEach(function (t) {
+      var x = ts.timeToCoordinate(t);
+      if (x == null) return;
+      var x2 = ts.timeToCoordinate(t + 3600);
+      var bw = x2 != null ? Math.max(1, (x2 - x) * 0.8) : 4;
+      ctx.fillStyle = "rgba(244,114,182,0.55)";
+      var bh = maxV > 0 ? (d.vol[t] / maxV) * (half - 6) : 0;
+      ctx.fillRect(x, half - bh, bw, bh);
+    });
+    // CVD cumulative
+    var ch = Object.keys(d.cvd).map(Number).sort(function (a, b) { return a - b; });
+    var run = 0, pts = [];
+    ch.forEach(function (t) { run += d.cvd[t]; pts.push([t, run]); });
+    var lo = Infinity, hi = -Infinity;
+    pts.forEach(function (q) { if (q[1] < lo) lo = q[1]; if (q[1] > hi) hi = q[1]; });
+    if (pts.length > 1 && hi > lo) {
+      ctx.beginPath();
+      var started = false;
+      pts.forEach(function (q) {
+        var x = ts.timeToCoordinate(q[0]);
+        if (x == null) return;
+        var y = h - 3 - ((q[1] - lo) / (hi - lo)) * (h - half - 6);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.4; ctx.stroke();
+    }
+    ctx.fillStyle = "#94a3b8"; ctx.font = "600 9px Inter,sans-serif";
+    ctx.fillText("Hacim (Binance+Bybit+OKX+Coinbase, USD)", 6, 11);
+    ctx.fillStyle = "#38bdf8"; ctx.fillText("CVD (Binance vadeli taker)", 230, 11);
+    p.meta.textContent = d.notes.length ? d.notes.join(", ") : "4 borsa · saatlik";
+  }
+
   // ------------------------------------------------------------------ Menu & Lifecycle
   function syncMenuCheckboxes() {
     if (!nzUi) return;
@@ -1420,7 +1978,7 @@
 
   function syncAllVisibility() {
     // Sub-panes
-    var paneIds = ["vpr", "dkap", "dvol", "basis_oi"];
+    var paneIds = ["vpr", "dkap", "dvol", "basis_oi", "multi_ex"];
     var anyPane = false;
     paneIds.forEach(function (id) {
       if (nzCfg[id]) {
@@ -1429,12 +1987,15 @@
         else if (id === "dkap") renderDkapPane(true);
         else if (id === "dvol") renderDvolPane();
         else if (id === "basis_oi") renderBasisPane();
+        else if (id === "multi_ex") renderMultiExPane();
         if (nzPanes[id]) nzPanes[id].wrap.style.display = "";
       } else if (nzPanes[id]) {
         nzPanes[id].wrap.style.display = "none";
       }
     });
-    if (nzDock) nzDock.classList.toggle("hidden", !anyPane);
+    nzLayoutSig = "";
+    layoutDock();
+    setupAnchorClick();
 
     // Floating cards
     if (nzCfg.vol_regime) renderVolCard(); else if (nzCards.vol_regime) nzCards.vol_regime.el.classList.add("hidden");
@@ -1484,6 +2045,7 @@
         "<button type='button' class='stx-zn-mini' data-nz-clear>Tümünü Kapat</button></div>" +
         renderGroup("panes", "Fiyat Altı Paneller") +
         renderGroup("overlays", "Grafik Üstü İşaretler") +
+        "<div class='stx-nz-anchor-row'><button type='button' class='stx-zn-mini' data-nz-anchor>Çapa seç (Çapalı Profil)</button></div>" +
         renderGroup("cards", "Canlı Akış & Volatilite") +
         nextEconHtml() +
         "<div class='stx-nz-note'>Business Zone (Ziya/Nihat) ve Overlap Zone katmanları <b>Bölgeler</b> panelindedir. Mevcut GEX, DOM, Heatmap, Big Trades ve CVD üst çubuktadır.</div>",
@@ -1504,6 +2066,15 @@
       nzSave(); syncMenuCheckboxes(); syncAllVisibility();
     });
 
+    var ab = nzUi.panel.querySelector("[data-nz-anchor]");
+    if (ab) ab.addEventListener("click", function () {
+      if (!nzCfg.anchored) { nzCfg.anchored = true; nzSave(); syncMenuCheckboxes(); syncAllVisibility(); }
+      anchorArm = true;
+      var chartEl = document.getElementById("chart");
+      if (chartEl) chartEl.style.cursor = "crosshair";
+      drawOverlays();
+    });
+
     syncMenuCheckboxes();
     syncAllVisibility();
   }
@@ -1518,6 +2089,7 @@
     }
     if (nzCfg.vpr) renderVprPane(false);
     if (nzCfg.dkap) renderDkapPane(false);
+    layoutDock();
     drawOverlays();
   };
 

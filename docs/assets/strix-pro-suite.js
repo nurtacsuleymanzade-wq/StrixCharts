@@ -5356,30 +5356,30 @@
     lvns.sort(function (a, b) { return a.vol - b.vol; });
 
     // Business Zone (Ziya — ziya-baysal-giris-stop.md 2.5):
-    // VAL to nearest LVN below/adjacent to VAL; mirrored at VAH to nearest LVN above/adjacent to VAH.
+    // VAL down to the nearest real local LVN below VAL; mirrored: VAH up to the nearest LVN above VAH.
+    // All local minima of the smoothed profile are searched (not only the deepest few).
+    // Width is capped; if no LVN is nearby the zone is skipped instead of spanning the tail.
     var ziyaLower = null, ziyaUpper = null;
-    var bestLoDist = Infinity, bestLoP = null;
-    var bestHiDist = Infinity, bestHiP = null;
-    for (var li = 0; li < lvns.length; li++) {
-      var lp = lvns[li].price;
-      if (lp < val && (val - lp) < bestLoDist) { bestLoDist = val - lp; bestLoP = lp; }
-      if (lp > vah && (lp - vah) < bestHiDist) { bestHiDist = lp - vah; bestHiP = lp; }
+    var minima = [];
+    for (var mj = 1; mj < nb - 1; mj++) {
+      var mPrev = sm[mj - 1], mNext = sm[mj + 1];
+      if (sm[mj] <= mPrev && sm[mj] <= mNext && (sm[mj] < mPrev || sm[mj] < mNext) && sm[mj] <= avgV * 0.85) {
+        minima.push(lo + (mj + 0.5) * step);
+      }
     }
-    if (bestLoP === null && dn > 1) {
-      var minIdxL = 0, minVL = Infinity;
-      for (var kL = 0; kL < dn; kL++) if (sm[kL] < minVL) { minVL = sm[kL]; minIdxL = kL; }
-      bestLoP = lo + (minIdxL + 0.5) * step;
+    var vaWidth = Math.max(vah - val, step * 2);
+    var maxBzW = Math.max(vaWidth * 0.6, poc * 0.004);
+    var nearLo = null, nearHi = null;
+    for (var mi = 0; mi < minima.length; mi++) {
+      var mp = minima[mi];
+      if (mp < val && (nearLo === null || mp > nearLo)) nearLo = mp;
+      if (mp > vah && (nearHi === null || mp < nearHi)) nearHi = mp;
     }
-    if (bestHiP === null && up < nb - 2) {
-      var minIdxH = nb - 1, minVH = Infinity;
-      for (var kH = up + 1; kH < nb; kH++) if (sm[kH] < minVH) { minVH = sm[kH]; minIdxH = kH; }
-      bestHiP = lo + (minIdxH + 0.5) * step;
+    if (nearLo !== null && val - nearLo > step * 0.25 && val - nearLo <= maxBzW) {
+      ziyaLower = { low: nearLo, high: val, mid: (nearLo + val) / 2, side: "lower", untouched: null };
     }
-    if (bestLoP !== null && val - bestLoP > step * 0.25) {
-      ziyaLower = { low: bestLoP, high: val, mid: (bestLoP + val) / 2, side: "lower", untouched: true };
-    }
-    if (bestHiP !== null && bestHiP - vah > step * 0.25) {
-      ziyaUpper = { low: vah, high: bestHiP, mid: (vah + bestHiP) / 2, side: "upper", untouched: true };
+    if (nearHi !== null && nearHi - vah > step * 0.25 && nearHi - vah <= maxBzW) {
+      ziyaUpper = { low: vah, high: nearHi, mid: (vah + nearHi) / 2, side: "upper", untouched: null };
     }
 
     // Business Zone (Nihat — nihat-taghizadeh-giris-stop.md 3.2):
@@ -5431,69 +5431,60 @@
   }
 
   // Overlap Zones (nihat-taghizadeh-giris-stop.md 3.3):
-  // Multi-day confluence of Business Zones, VAH, VAL, and POC across the last 5 completed UTC days
+  // Levels from the last 5 completed UTC days (POC, VAH, VAL, Ziya BZ edges, Nihat edges).
+  // Tight clusters: levels are grouped only while they stay within a small tolerance of the
+  // cluster's first level, so long chains are not merged into one wide band.
   function vpComputeOverlaps(hist, todayUtc) {
     if (!hist || !hist.days || hist.days.order.length < 3) return [];
     var pastDays = hist.days.order.filter(function (d) { return d < todayUtc; }).slice(-5);
     if (pastDays.length < 2) return [];
-    var bands = [];
-    var minP = Infinity, maxP = -Infinity;
+    var lv = [];
     for (var i = 0; i < pastDays.length; i++) {
       var d = pastDays[i];
       var bars = hist.days.map[d];
       if (!bars || bars.length < 12) continue;
       var pr = vpBuildFromCandles(bars, 36);
       if (!pr) continue;
-      var tag = "G-" + (pastDays.length - i);
-      var tol = Math.max(pr.step * 0.6, pr.poc * 0.0012);
-      function addB(lo, hi, lbl) {
-        if (!(hi > lo)) return;
-        if (lo < minP) minP = lo;
-        if (hi > maxP) maxP = hi;
-        bands.push({ day: d, low: lo, high: hi, label: tag + " " + lbl });
-      }
-      addB(pr.poc - tol, pr.poc + tol, "POC");
-      addB(pr.vah - tol, pr.vah + tol, "VAH");
-      addB(pr.val - tol, pr.val + tol, "VAL");
-      if (pr.bzZiya.lower) addB(pr.bzZiya.lower.low, pr.bzZiya.lower.high, "BZ↓");
-      if (pr.bzZiya.upper) addB(pr.bzZiya.upper.low, pr.bzZiya.upper.high, "BZ↑");
-      pr.bzNihat.slice(0, 2).forEach(function (nz) { addB(nz.low, nz.high, "Kenar"); });
+      var tag = new Date(d * 86400000).toISOString().slice(5, 10).replace("-", "/");
+      lv.push({ p: pr.poc, day: d, label: tag + " POC" });
+      lv.push({ p: pr.vah, day: d, label: tag + " VAH" });
+      lv.push({ p: pr.val, day: d, label: tag + " VAL" });
+      if (pr.bzZiya.lower) { lv.push({ p: pr.bzZiya.lower.low, day: d, label: tag + " BZ↓" }); }
+      if (pr.bzZiya.upper) { lv.push({ p: pr.bzZiya.upper.high, day: d, label: tag + " BZ↑" }); }
+      pr.bzNihat.forEach(function (nz) { lv.push({ p: nz.mid, day: d, label: tag + " Kenar" }); });
     }
-    if (!(maxP > minP) || bands.length < 4) return [];
-    var gridN = 96, gStep = (maxP - minP) / gridN;
-    var daySets = new Array(gridN);
-    var lblSets = new Array(gridN);
-    for (var g = 0; g < gridN; g++) { daySets[g] = {}; lblSets[g] = []; }
-    for (var b = 0; b < bands.length; b++) {
-      var bd = bands[b];
-      var i0 = Math.max(0, Math.min(gridN - 1, Math.floor((bd.low - minP) / gStep)));
-      var i1 = Math.max(0, Math.min(gridN - 1, Math.floor((bd.high - minP) / gStep)));
-      for (var k = i0; k <= i1; k++) {
-        daySets[k][bd.day] = 1;
-        if (lblSets[k].length < 4 && lblSets[k].indexOf(bd.label) < 0) lblSets[k].push(bd.label);
+    if (lv.length < 4) return [];
+    lv.sort(function (a, b) { return a.p - b.p; });
+    var ref = lv[Math.floor(lv.length / 2)].p;
+    var tol = ref * 0.0012;      // levels within ~0.12% belong together
+    var maxW = ref * 0.003;      // a cluster never grows wider than ~0.3%
+    var clusters = [], cur = null;
+    for (var k = 0; k < lv.length; k++) {
+      var L = lv[k];
+      if (cur && L.p - cur.lo <= tol && L.p - cur.first <= maxW) {
+        cur.items.push(L); cur.lo = L.p;
+      } else {
+        cur = { first: L.p, lo: L.p, items: [L] };
+        clusters.push(cur);
       }
     }
-    // Merge contiguous cells with >= 2 distinct days
     var zones = [];
-    var cur = null;
-    for (var g2 = 0; g2 < gridN; g2++) {
-      var cnt = Object.keys(daySets[g2]).length;
-      if (cnt >= 2) {
-        var cLo = minP + g2 * gStep, cHi = cLo + gStep;
-        if (!cur) cur = { low: cLo, high: cHi, maxDays: cnt, labels: lblSets[g2].slice() };
-        else {
-          cur.high = cHi;
-          if (cnt > cur.maxDays) cur.maxDays = cnt;
-          lblSets[g2].forEach(function (l) { if (cur.labels.length < 5 && cur.labels.indexOf(l) < 0) cur.labels.push(l); });
-        }
-      } else if (cur) {
-        cur.mid = (cur.low + cur.high) / 2;
-        zones.push(cur);
-        cur = null;
-      }
-    }
-    if (cur) { cur.mid = (cur.low + cur.high) / 2; zones.push(cur); }
-    zones.sort(function (a, b) { return b.maxDays - a.maxDays; });
+    clusters.forEach(function (c) {
+      var days = {};
+      c.items.forEach(function (x) { days[x.day] = 1; });
+      var nd = Object.keys(days).length;
+      if (nd < 2 || c.items.length < 3) return;
+      var ps = c.items.map(function (x) { return x.p; });
+      var cLo = Math.min.apply(null, ps), cHi = Math.max.apply(null, ps);
+      var pad = ref * 0.0004;
+      var labels = [];
+      c.items.forEach(function (x) { if (labels.indexOf(x.label) < 0 && labels.length < 4) labels.push(x.label); });
+      zones.push({
+        low: cLo - pad, high: cHi + pad, mid: (cLo + cHi) / 2,
+        maxDays: nd, count: c.items.length, labels: labels
+      });
+    });
+    zones.sort(function (a, b) { return (b.maxDays - a.maxDays) || (b.count - a.count); });
     return zones.slice(0, 4);
   }
 
@@ -5628,10 +5619,10 @@
     }
     var inBz = false;
     if (prof.bzZiya && prof.bzZiya.upper && price >= prof.bzZiya.upper.low && price <= prof.bzZiya.upper.high) {
-      inBz = true; tags.push("Ziya Üst BZ" + (prof.bzZiya.upper.untouched ? " (Temas edilmemiş)" : ""));
+      inBz = true; tags.push("Ziya Üst BZ" + (prof.bzZiya.upper.untouched === true ? " (Temas edilmemiş)" : ""));
     }
     if (prof.bzZiya && prof.bzZiya.lower && price >= prof.bzZiya.lower.low && price <= prof.bzZiya.lower.high) {
-      inBz = true; tags.push("Ziya Alt BZ" + (prof.bzZiya.lower.untouched ? " (Temas edilmemiş)" : ""));
+      inBz = true; tags.push("Ziya Alt BZ" + (prof.bzZiya.lower.untouched === true ? " (Temas edilmemiş)" : ""));
     }
     if (prof.bzNihat) {
       for (var n = 0; n < prof.bzNihat.length; n++) {
@@ -5869,9 +5860,15 @@
         }
       }
       // Check untouched status for Ziya Business Zones using candles after the profile end
-      if (prof && hist && period === "prev_day") {
-        var afterBars = hist.days.map[todayUtc] || [];
-        vpCheckZiyaUntouched(prof, afterBars);
+      if (prof && prof.bzZiya) {
+        ["lower", "upper"].forEach(function (sd) { if (prof.bzZiya[sd]) prof.bzZiya[sd].untouched = null; });
+        if (hist) {
+          var afterBars = [];
+          if (period === "prev_day") afterBars = hist.days.map[todayUtc] || [];
+          else if (period === "3d" || period === "7d") afterBars = hist.bars.filter(function (b) { return b.t >= toSec; });
+          // "today" is still forming: untouched stays unknown.
+          if (afterBars.length) vpCheckZiyaUntouched(prof, afterBars);
+        }
       }
       var overlaps = vpComputeOverlaps(hist, todayUtc);
       var res = { ts: Date.now(), prof: prof, prevDay: prevDay, overlaps: overlaps, source: source, hist: hist };
@@ -6055,13 +6052,14 @@
       prof.lvns.forEach(function (lv, i) { band(lv.high, lv.low, "#a855f7", 0.14, "LVN" + (i + 1)); });
     }
     if (vpCfg.bz_ziya && prof.bzZiya) {
+      function zLbl(z, name) { return name + (z.untouched === true ? " ★ (Temas yok)" : (z.untouched === false ? " (Temaslı)" : "")); }
       if (prof.bzZiya.upper) {
         var zu = prof.bzZiya.upper;
-        band(zu.high, zu.low, "#14b8a6", zu.untouched ? 0.22 : 0.10, "Ziya Üst BZ" + (zu.untouched ? " ★ (Temas yok)" : " (Temaslı)"), zu.untouched ? "rgba(20,184,166,0.75)" : null);
+        band(zu.high, zu.low, "#14b8a6", zu.untouched === true ? 0.18 : 0.09, zLbl(zu, "Ziya Üst BZ"), zu.untouched === true ? "rgba(20,184,166,0.7)" : null);
       }
       if (prof.bzZiya.lower) {
         var zl = prof.bzZiya.lower;
-        band(zl.high, zl.low, "#14b8a6", zl.untouched ? 0.22 : 0.10, "Ziya Alt BZ" + (zl.untouched ? " ★ (Temas yok)" : " (Temaslı)"), zl.untouched ? "rgba(20,184,166,0.75)" : null);
+        band(zl.high, zl.low, "#14b8a6", zl.untouched === true ? 0.18 : 0.09, zLbl(zl, "Ziya Alt BZ"), zl.untouched === true ? "rgba(20,184,166,0.7)" : null);
       }
     }
     if (vpCfg.bz_nihat && prof.bzNihat) {
@@ -6071,8 +6069,8 @@
     }
     if (vpCfg.overlap && overlaps.length) {
       overlaps.forEach(function (ov) {
-        var a = Math.min(0.32, 0.12 + ov.maxDays * 0.05);
-        band(ov.high, ov.low, "#ec4899", a, "Overlap ×" + ov.maxDays + " (" + ov.labels.slice(0, 3).join(", ") + ")", "rgba(236,72,153,0.7)");
+        var a = Math.min(0.16, 0.06 + ov.maxDays * 0.025);
+        band(ov.high, ov.low, "#ec4899", a, "Overlap " + ov.maxDays + " gün · " + ov.count + " seviye", "rgba(236,72,153,0.45)");
       });
     }
     if (vpCfg.vah) line(prof.vah, "#f472b6", [6, 3], "VAH " + fmtPrice(prof.vah), 1.4);
@@ -6190,13 +6188,13 @@
         var lk = document.createElement("link");
         lk.id = "strix-nz-css";
         lk.rel = "stylesheet";
-        lk.href = "./assets/strix-nihat-ziya.css?v=1";
+        lk.href = "./assets/strix-nihat-ziya.css?v=2";
         document.head.appendChild(lk);
       }
       if (!document.getElementById("strix-nz-js")) {
         var sc = document.createElement("script");
         sc.id = "strix-nz-js";
-        sc.src = "./assets/strix-nihat-ziya.js?v=1";
+        sc.src = "./assets/strix-nihat-ziya.js?v=2";
         document.body.appendChild(sc);
       }
     })();
