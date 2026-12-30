@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./strix-mark.svg" />
+    <title>Strix · Likidite ısı haritası</title>
+    <link rel="stylesheet" href="./assets/heatmap/heatmap.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <b>Likidite ısı haritası</b>
+        <span>BTCUSDT · Binance, Bybit, OKX, Gate, Deribit</span>
+      </div>
+      <label>Görünüm
+        <select id="mode">
+          <option value="agg">Toplam (tüm açık kaynaklar)</option>
+          <option value="binance-perp">Binance vadeli</option>
+          <option value="binance-spot">Binance spot</option>
+          <option value="bybit-perp">Bybit vadeli</option>
+          <option value="bybit-spot">Bybit spot</option>
+          <option value="okx-perp">OKX vadeli</option>
+          <option value="okx-spot">OKX spot</option>
+          <option value="gate-perp">Gate vadeli</option>
+          <option value="gate-spot">Gate spot</option>
+          <option value="deribit-perp">Deribit vadeli</option>
+        </select>
+      </label>
+      <label>Kademe
+        <select id="group">
+          <option value="0.1">0.1</option>
+          <option value="1">1 $</option>
+          <option value="5" selected>5 $</option>
+          <option value="10">10 $</option>
+          <option value="25">25 $</option>
+          <option value="50">50 $</option>
+        </select>
+      </label>
+      <label>Süre
+        <select id="window">
+          <option value="1">1 dk</option>
+          <option value="5" selected>5 dk</option>
+          <option value="15">15 dk</option>
+          <option value="30">30 dk</option>
+        </select>
+      </label>
+      <label>Kontrast <input id="contrast" type="range" min="5" max="95" value="55" /></label>
+      <button id="pause" type="button">Duraklat</button>
+      <button id="live" type="button">Canlıya dön</button>
+      <button id="set-btn" type="button">Ayarlar</button>
+      <button id="log-btn" type="button">Olaylar</button>
+      <span class="grow"></span>
+      <div class="pxs">
+        <span>Son <b id="last">—</b></span>
+        <span>Alış <b id="bid">—</b></span>
+        <span>Satış <b id="ask">—</b></span>
+        <span id="sync">bağlanıyor</span>
+        <span id="fps">—</span>
+      </div>
+    </header>
+    <div class="work">
+      <div class="stage">
+        <canvas id="heat"></canvas>
+        <div id="tip" class="hidden"></div>
+        <div id="settings-pop" class="hidden">
+          <form id="settings"></form>
+        </div>
+      </div>
+      <aside class="side">
+        <h2>Kaynaklar</h2>
+        <div id="venues"></div>
+        <h2 class="log-title">Olay günlüğü</h2>
+        <div id="log"></div>
+      </aside>
+    </div>
+    <footer class="foot">
+      <span>Zaman sağdan sola akar. Parlak bant = o fiyatta bekleyen toplam büyüklük. Balon = işlem, sarı baklava = likidasyon.</span>
+      <a href="./index.html" style="color:#7dd3fc">Grafiğe dön</a>
+    </footer>
+    <script src="./assets/heatmap/venues.js"></script>
+    <script src="./assets/heatmap/heatmap.js"></script>
+  </body>
+</html>
