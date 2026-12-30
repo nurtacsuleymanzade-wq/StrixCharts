@@ -1,0 +1,40 @@
+/* Big Trade · Duvar Çarpışması */
+#bt-toggle.active { border-color: #facc15; color: #fde68a; }
+#chart canvas.stx-bt-overlay { z-index: 8; }
+#chart canvas.stx-bt-strip { z-index: 8; }
+.stx-bt-panel { position: fixed; z-index: 92; width: 392px; max-width: calc(100vw - 16px); max-height: min(76vh, 720px); display: flex; flex-direction: column; background: rgba(12,17,28,0.97); color: #e2e8f0; border: 1px solid #2e3b50; border-radius: 12px; box-shadow: 0 18px 44px rgba(0,0,0,.65); font-size: 11.5px; }
+.stx-bt-panel.hidden { display: none; }
+.stx-bt-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-bottom: 1px solid #232d40; cursor: move; }
+.stx-bt-title { font-weight: 800; font-size: 12.5px; }
+.stx-bt-title span { color: #93c5fd; font-size: 11px; margin-left: 4px; }
+.stx-bt-acts button { background: transparent; color: #cbd5e1; border: none; cursor: pointer; font-size: 14px; padding: 2px 6px; }
+.stx-bt-body { padding: 8px 10px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.stx-bt-status { line-height: 1.45; color: #dbe4f0; background: rgba(30,41,59,.55); border-radius: 6px; padding: 5px 7px; }
+.stx-bt-ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px; }
+.stx-bt-ctl label { display: flex; flex-direction: column; gap: 2px; color: #94a3b8; font-weight: 700; font-size: 10.5px; }
+.stx-bt-ctl select, .stx-bt-ctl input { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 5px; padding: 3px 5px; font-size: 11px; width: 100%; box-sizing: border-box; }
+.stx-bt-checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.stx-bt-checks label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.stx-bt-legend { color: #94a3b8; font-size: 10px; }
+.stx-bt-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: -1px; }
+.stx-bt-legend i.b { background: rgba(34,197,94,.5); border: 1.5px solid #22c55e; }
+.stx-bt-legend i.s { background: rgba(239,68,68,.5); border: 1.5px solid #ef4444; }
+.stx-bt-legend i.h { border: 2px solid #facc15; }
+.stx-bt-legend i.m { border: 1.5px solid #cbd5e1; }
+.stx-bt-sec { margin-top: 4px; font-weight: 800; color: #f8fafc; border-top: 1px dashed #2b3a55; padding-top: 5px; }
+.stx-bt-hit { border-left: 3px solid #facc15; background: rgba(30,41,59,.5); border-radius: 5px; padding: 4px 7px; margin-top: 4px; line-height: 1.4; }
+.stx-bt-hit.buy { border-left-color: #22c55e; }
+.stx-bt-hit.sell { border-left-color: #ef4444; }
+.stx-bt-hit i, .stx-bt-r i { color: #94a3b8; font-style: normal; }
+.stx-bt-hit em { color: #fcd34d; font-style: normal; font-size: 10px; }
+.stx-bt-flag { color: #fde68a; }
+.stx-bt-oc.wait { color: #fcd34d; }
+.stx-bt-det { color: #94a3b8; font-size: 10px; }
+.stx-bt-r { line-height: 1.4; }
+.stx-bt-r.buy b { color: #86efac; }
+.stx-bt-r.sell b { color: #fca5a5; }
+.stx-bt-empty, .stx-bt-note { color: #64748b; font-size: 10.5px; line-height: 1.35; }
+.stx-bt-note { margin-top: 4px; border-top: 1px dashed #2b3a55; padding-top: 5px; }
+.stx-bt-ap { margin-top: 4px; font-size: 11px; line-height: 1.35; color: #e2e8f0; }
+.stx-bt-ap i { color: #94a3b8; font-style: normal; }
+.stx-bt-ap em { color: #fcd34d; font-style: normal; }
