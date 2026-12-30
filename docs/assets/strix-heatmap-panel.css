@@ -1,0 +1,13 @@
+/* Isı Haritası floating panel */
+#hmx-toggle.active { border-color: #f59e0b; color: #fcd34d; }
+.stx-hmx-panel { position: fixed; z-index: 94; width: 1000px; height: 680px; min-width: 360px; min-height: 240px; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); display: flex; flex-direction: column; background: rgba(12, 17, 28, 0.98); color: #e2e8f0; border: 1px solid #2e3b50; border-radius: 12px; box-shadow: 0 18px 44px rgba(0,0,0,.65); overflow: hidden; font-size: 11.5px; }
+.stx-hmx-panel.hidden { display: none; }
+.stx-hmx-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-bottom: 1px solid #232d40; cursor: move; user-select: none; flex: 0 0 auto; }
+.stx-hmx-title { font-weight: 800; font-size: 12.5px; }
+.stx-hmx-title span { color: #93c5fd; font-size: 10.5px; margin-left: 6px; font-weight: 600; }
+.stx-hmx-acts { display: flex; gap: 2px; align-items: center; }
+.stx-hmx-acts button, .stx-hmx-acts a { background: transparent; color: #cbd5e1; border: none; cursor: pointer; font-size: 14px; padding: 2px 6px; text-decoration: none; line-height: 1; }
+.stx-hmx-body { flex: 1 1 auto; position: relative; background: #0b0f17; }
+.stx-hmx-body iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.stx-hmx-panel.stx-hmx-interacting .stx-hmx-body iframe { pointer-events: none; }
+.stx-hmx-resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 2; background: linear-gradient(135deg, transparent 50%, rgba(148,163,184,.85) 50%, rgba(148,163,184,.85) 60%, transparent 60%, transparent 70%, rgba(148,163,184,.85) 70%, rgba(148,163,184,.85) 80%, transparent 80%); }

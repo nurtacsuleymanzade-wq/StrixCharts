@@ -1,8 +1,9 @@
-/* StrixCharts · Sinyal Paneli (NCE-Trading-sistem signals.json feed, v1)
+/* StrixCharts · Sinyal Paneli (NCE-Trading-sistem signals.json feed, v2)
  *
  * Floating, toggleable panel (starts closed; polls only while open).
- *  - Polls https://nurtacsuleymanzade-wq.github.io/NCE-Trading-sistem/signals/signals.json
- *    every 30 s with a cache-buster.
+ *  - Polls https://raw.githubusercontent.com/nurtacsuleymanzade-wq/NCE-Trading-sistem/main/docs/signals/signals.json
+ *    every 30 s with a cache-buster; falls back to
+ *    https://nurtacsuleymanzade-wq.github.io/NCE-Trading-sistem/docs/signals/signals.json if that fails.
  *  - Shows newest events first, type badges, type filters, trader_type next to label,
  *    "kâğıt üzerinde" on trade events, measured-only evidence (a % is shown ONLY when
  *    hit_rate, n > 0, and control are all present; else "veri birikiyor (n=…)").
@@ -12,7 +13,8 @@
 (function () {
   "use strict";
 
-  var FEED_URL = "https://nurtacsuleymanzade-wq.github.io/NCE-Trading-sistem/signals/signals.json";
+  var FEED_URL = "https://raw.githubusercontent.com/nurtacsuleymanzade-wq/NCE-Trading-sistem/main/docs/signals/signals.json";
+  var FEED_FALLBACK_URL = "https://nurtacsuleymanzade-wq.github.io/NCE-Trading-sistem/docs/signals/signals.json";
   var POLL_MS = 30000;
   var LS = "strix_signal_panel_v1";
 
@@ -163,8 +165,16 @@
     S.loading = true;
     renderStatus();
     try {
-      var url = FEED_URL + "?t=" + Date.now();
-      var r = await fetch(url, { cache: "no-store" });
+      var r = null, lastErr = null;
+      var urls = [FEED_URL, FEED_FALLBACK_URL];
+      for (var ui = 0; ui < urls.length; ui++) {
+        try {
+          var resp = await fetch(urls[ui] + "?t=" + Date.now(), { cache: "no-store" });
+          if (resp.ok) { r = resp; S.source = ui === 0 ? "primary" : "fallback"; break; }
+          r = resp;
+        } catch (e) { lastErr = e; }
+      }
+      if (!r && lastErr) throw lastErr;
       if (!r.ok) {
         S.status = "error";
         S.statusMsg = r.status === 404
@@ -226,7 +236,7 @@
       "</div>" +
       "<div class='stx-sp-filters' data-sp-filters>" + filterBtns + "</div>" +
       "<div class='stx-sp-list' data-sp-list></div>" +
-      "<div class='stx-sp-foot'>Kaynak: NCE-Trading-sistem/signals/signals.json · 30 sn'de bir yenilenir · İşlemler <b>kâğıt üzerinde</b>.</div>" +
+      "<div class='stx-sp-foot'>Kaynak: NCE-Trading-sistem/docs/signals/signals.json · 30 sn'de bir yenilenir · İşlemler <b>kâğıt üzerinde</b>.</div>" +
       "</div>";
     document.body.appendChild(panel);
 
