@@ -1,51 +1,185 @@
 {
-  "version": 1,
-  "updated": "2026-12-30",
-  "source": "heuristic defaults (not measured)",
-  "note": "Probabilities are fractions 0..1. When a label has measured.hitRate (0..1) and measured.samples > 0, the UI shows the measured rate instead of the heuristic probability.",
+  "version": 2,
+  "updated": "2026-12-31",
+  "source": "measured-only (no guessed probabilities)",
+  "note": "No guessed probabilities. A % is shown in the UI only when measured.hit_rate (0..1), measured.n (>0), and measured.control (0..1) are all populated by the measurement bot. Evidence level is 'kanıtlı' only if n>=100 and statistically significant vs control after fees; else 'zayıf' or 'veri birikiyor'.",
+  "evidencePolicy": {
+    "minProvenN": 100,
+    "minWeakN": 10,
+    "minZScore": 1.96,
+    "defaultFeeEdge": 0.002
+  },
   "labels": {
     "bluff": {
       "label": "Sahte duvar (blöf)",
-      "meaning": "Wall pulled/shrank sharply before price reached it; real intent may be the opposite side.",
-      "probability": 0.58,
+      "meaning": "Duvar fiyat ulaşmadan veya temasta işlem görmeden çekildi.",
       "measured": {
-        "hitRate": null,
-        "samples": 0,
-        "horizonSec": null,
-        "source": null
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
       }
     },
     "absorption": {
       "label": "Emilim (absorpsiyon)",
-      "meaning": "Wall traded into but kept refilling / holding while price could not pass; reversal likely.",
-      "probability": 0.62,
+      "meaning": "Duvara yoğun agresif işlem geldi ama duvar yenilenerek/tutunarak fiyatı geçirmedi.",
       "measured": {
-        "hitRate": null,
-        "samples": 0,
-        "horizonSec": null,
-        "source": null
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
       }
     },
     "broken": {
       "label": "Savunma kırıldı",
-      "meaning": "Wall eaten and not refilled; continuation through the level likely.",
-      "probability": 0.6,
+      "meaning": "Duvar yenilenmeden yendi ve fiyat duvarın ötesine geçti.",
       "measured": {
-        "hitRate": null,
-        "samples": 0,
-        "horizonSec": null,
-        "source": null
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
       }
     },
     "holding": {
       "label": "Duvar tutuyor",
-      "meaning": "Price reached the wall and it is still largely in place, little aggressive volume so far.",
-      "probability": 0.55,
+      "meaning": "Fiyat duvara değdi ve duvar büyük ölçüde yerinde duruyor.",
       "measured": {
-        "hitRate": null,
-        "samples": 0,
-        "horizonSec": null,
-        "source": null
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
+      }
+    }
+  },
+  "setups": {
+    "absorption_long": {
+      "direction": "LONG",
+      "label": "Emilim LONG",
+      "mechanism": "Büyük alıcı agresif satışı emiyor, satıcılar sıkışıyor, stoplar yukarı yakıt.",
+      "thresholds": {
+        "minMedianMult": 10,
+        "highMedianMult": 15,
+        "lowMedianMult": 6,
+        "minBtc": 5,
+        "highBtc": 10,
+        "lowBtc": 3,
+        "minTradedFrac": 0.3,
+        "maxRefillSec": 10,
+        "minRefillsForHigh": 2
+      },
+      "measured": {
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
+      }
+    },
+    "absorption_short": {
+      "direction": "SHORT",
+      "label": "Emilim SHORT",
+      "mechanism": "Büyük satıcı agresif alışı emiyor, alıcılar sıkışıyor, stoplar aşağı yakıt.",
+      "thresholds": {
+        "minMedianMult": 10,
+        "highMedianMult": 15,
+        "lowMedianMult": 6,
+        "minBtc": 5,
+        "highBtc": 10,
+        "lowBtc": 3,
+        "minTradedFrac": 0.3,
+        "maxRefillSec": 10,
+        "minRefillsForHigh": 2
+      },
+      "measured": {
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
+      }
+    },
+    "broken_long": {
+      "direction": "LONG",
+      "label": "Kırılım LONG",
+      "mechanism": "Satış duvarı yenilenmeden yendi, üstteki short stopları tetiklenip yukarı ivme açıyor.",
+      "thresholds": {
+        "minMedianMult": 8,
+        "highMedianMult": 14,
+        "lowMedianMult": 5,
+        "minBtc": 4,
+        "highBtc": 9,
+        "lowBtc": 2.5,
+        "minTradedFrac": 0.4,
+        "maxRemainFrac": 0.3
+      },
+      "measured": {
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
+      }
+    },
+    "broken_short": {
+      "direction": "SHORT",
+      "label": "Kırılım SHORT",
+      "mechanism": "Alış duvarı yenilenmeden yendi, alttaki long stopları tetiklenip aşağı ivme açıyor.",
+      "thresholds": {
+        "minMedianMult": 8,
+        "highMedianMult": 14,
+        "lowMedianMult": 5,
+        "minBtc": 4,
+        "highBtc": 9,
+        "lowBtc": 2.5,
+        "minTradedFrac": 0.4,
+        "maxRemainFrac": 0.3
+      },
+      "measured": {
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
+      }
+    },
+    "bluff_long": {
+      "direction": "LONG",
+      "label": "Blöf LONG",
+      "mechanism": "Sahte satış duvarı çekildi; üstteki yapay baskı kalkınca fiyat yukarı rahatlıyor.",
+      "thresholds": {
+        "minMedianMult": 8,
+        "highMedianMult": 14,
+        "lowMedianMult": 5,
+        "minBtc": 4,
+        "highBtc": 9,
+        "lowBtc": 2.5,
+        "maxRemainFrac": 0.35,
+        "maxTradedFrac": 0.25,
+        "minAgeMs": 8000
+      },
+      "measured": {
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
+      }
+    },
+    "bluff_short": {
+      "direction": "SHORT",
+      "label": "Blöf SHORT",
+      "mechanism": "Sahte alış duvarı çekildi; alttaki yapay destek kalkınca fiyat aşağı sarkıyor.",
+      "thresholds": {
+        "minMedianMult": 8,
+        "highMedianMult": 14,
+        "lowMedianMult": 5,
+        "minBtc": 4,
+        "highBtc": 9,
+        "lowBtc": 2.5,
+        "maxRemainFrac": 0.35,
+        "maxTradedFrac": 0.25,
+        "minAgeMs": 8000
+      },
+      "measured": {
+        "hit_rate": null,
+        "n": 0,
+        "control": null,
+        "level": "veri birikiyor"
       }
     }
   },
@@ -73,39 +207,37 @@
     "asistanCooldownMs": 60000,
     "asistanMaxAgeMs": 300000,
     "maxWallsPerSide": 3,
-    "brokenMinTradedFrac": 0.3
+    "brokenMinTradedFrac": 0.3,
+    "eatWindowSec": 8
   },
   "gozetci": {
-    "note": "Opening watcher (Gözetçi) key-level scenario probabilities. Same rule as labels: measured.hitRate (0..1) with measured.samples>0 replaces the heuristic probability.",
+    "note": "Opening watcher (Gözetçi) key-level evidence fields. Same measured-only rule: no guessed probabilities.",
     "labels": {
       "support_hold": {
         "label": "Destek tutarsa yukarı tepki",
-        "probability": 0.56,
         "measured": {
-          "hitRate": null,
-          "samples": 0,
-          "horizonSec": null,
-          "source": null
+          "hit_rate": null,
+          "n": 0,
+          "control": null,
+          "level": "veri birikiyor"
         }
       },
       "resistance_hold": {
         "label": "Direnç tutarsa aşağı tepki",
-        "probability": 0.56,
         "measured": {
-          "hitRate": null,
-          "samples": 0,
-          "horizonSec": null,
-          "source": null
+          "hit_rate": null,
+          "n": 0,
+          "control": null,
+          "level": "veri birikiyor"
         }
       },
       "liquidity_magnet": {
         "label": "Likidite mıknatısı",
-        "probability": 0.52,
         "measured": {
-          "hitRate": null,
-          "samples": 0,
-          "horizonSec": null,
-          "source": null
+          "hit_rate": null,
+          "n": 0,
+          "control": null,
+          "level": "veri birikiyor"
         }
       }
     }

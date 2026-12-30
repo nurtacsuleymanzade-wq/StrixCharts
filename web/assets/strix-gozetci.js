@@ -4,7 +4,7 @@
  * dismissible, collapses to a small "Gözetçi" toggle button, dismissal remembered for the
  * browser session, re-openable anytime. Reads state that existing modules already compute
  * (window.__strixProSuite, window.__strixObBrain, candles) instead of duplicating fetch logic.
- * Probabilities come from assets/strix-ob-rulebook.json -> "gozetci" (heuristic unless measured).
+ * Measured evidence comes from assets/strix-ob-rulebook.json (no guessed probabilities).
  * Analysis only — not a buy/sell order.
  */
 (function () {
@@ -12,12 +12,12 @@
 
   var SS_KEY = "strix_gozetci_dismissed_session";
   var REFRESH_MS = 20000;
-  var RULEBOOK_URL = "./assets/strix-ob-rulebook.json?v=2";
+  var RULEBOOK_URL = "./assets/strix-ob-rulebook.json?v=3";
   var DEFAULT_GZ = {
     labels: {
-      support_hold: { label: "Destek tutarsa yukarı tepki", probability: 0.56, measured: { hitRate: null, samples: 0 } },
-      resistance_hold: { label: "Direnç tutarsa aşağı tepki", probability: 0.56, measured: { hitRate: null, samples: 0 } },
-      liquidity_magnet: { label: "Likidite mıknatısı", probability: 0.52, measured: { hitRate: null, samples: 0 } }
+      support_hold: { label: "Destek tutarsa yukarı tepki", measured: { hit_rate: null, n: 0, control: null, level: "veri birikiyor" } },
+      resistance_hold: { label: "Direnç tutarsa aşağı tepki", measured: { hit_rate: null, n: 0, control: null, level: "veri birikiyor" } },
+      liquidity_magnet: { label: "Likidite mıknatısı", measured: { hit_rate: null, n: 0, control: null, level: "veri birikiyor" } }
     }
   };
   var gzCfg = DEFAULT_GZ;
@@ -31,16 +31,25 @@
     }).catch(function () {});
   }
   function probText(L) {
-    L = L || {};
-    var m = L.measured || {};
-    if (typeof m.hitRate === "number" && isFinite(m.hitRate) && Number(m.samples) > 0) {
-      var hp = m.hitRate > 1 ? m.hitRate : m.hitRate * 100;
-      return "ölçülen %" + Math.round(hp) + " (n=" + Number(m.samples) + ")";
+    if (window.__strixObBrain && window.__strixObBrain.evidenceInfo) {
+      return window.__strixObBrain.evidenceInfo(L || {}).text;
     }
-    var p = Number(L.probability);
-    if (!isFinite(p)) p = 0.5;
-    if (p <= 1) p *= 100;
-    return "tahmini %" + Math.round(p) + " · kanıtlanmamış";
+    var m = (L && L.measured) || {};
+    var n = Number(m.n);
+    if (!isFinite(n) || n < 0) n = 0;
+    var hr = m.hit_rate === null || m.hit_rate === undefined ? NaN : Number(m.hit_rate);
+    var ctrl = m.control === null || m.control === undefined ? NaN : Number(m.control);
+    if (!isFinite(hr) || !isFinite(ctrl) || n <= 0) return "veri birikiyor (n=" + Math.round(n) + ")";
+    if (hr <= 1) hr *= 100;
+    if (ctrl <= 1) ctrl *= 100;
+    var lvl = m.level || (n >= 100 ? "kanıtlı" : (n >= 10 ? "zayıf" : "veri birikiyor"));
+    return "ölçülen %" + Math.round(hr) + " · kontrol %" + Math.round(ctrl) + " · n=" + Math.round(n) + " · " + lvl;
+  }
+  function fmtWallInfo(w) {
+    if (window.__strixObBrain && window.__strixObBrain.fmtWallSize) {
+      return window.__strixObBrain.fmtWallSize(w.curQty, w.price, w.medianMult || w.peakMedianMult, base());
+    }
+    return fmtQ(w.curQty) + " " + base();
   }
 
   function esc(s) {
@@ -229,41 +238,49 @@
     if (bids.length) {
       var w = bids[0], P = w.price, nb = nextBelow(P), tgt = asks.length ? asks[0].price : nextAbove(px);
       var oc = recentOutcome("bid", P);
-      var scen = "Fiyat " + fmtP(P) + " seviyesine iner ve alış duvarı (" + fmtQ(w.curQty) + " " + base() + ") yerinde kalır ya da yenip yeniden dolarsa yukarı tepki olasılığı artar; duvar çekilir ya da dolmadan yenirse " + fmtP(nb) + " altı açılır.";
+      var sig = (oc && oc.signal) || w.signal || null;
+      var wInfo = fmtWallInfo(w);
+      var eatTxt = "erime " + fmtQ(w.eatRate || 0) + " " + base() + "/sn · son " + (w.eatWindowSec || 8) + " sn −%" + (w.gonePctRecent || 0) + " · " + (w.refills || 0) + " dolum";
+      var scen = "Alış duvarı (" + wInfo + "; " + eatTxt + "). Fiyat " + fmtP(P) + " seviyesine iner ve duvar emilimle tutunursa LONG, yenip kırılırsa SHORT senaryosu izlenir.";
       if (oc) scen = "Son okuma: " + oc.comment.text + " " + scen;
       var kind = oc ? oc.kind : (w.outcome || "");
       var pk = kind === "absorption" || kind === "holding" ? brainLabels[kind] : (gzCfg.labels && gzCfg.labels.support_hold);
       levels.push({
         role: "Destek", price: P, lo: P - buf * 2, hi: P + buf * 2, color: "#34d399",
         panel: "Order Book", panelBtn: "ob-toggle", panelId: "stx-ob-panel",
-        source: "Order Book Yorum Beyni · alış duvarı" + (kind ? " · " + ((brainLabels[kind] && brainLabels[kind].label) || kind) : ""),
+        source: "Order Book Yorum Beyni · " + wInfo + (kind ? " · " + ((brainLabels[kind] && brainLabels[kind].label) || kind) : ""),
+        signal: sig,
         scenario: scen,
         teyit: "fiyatın " + fmtP(P) + " civarında duvar yerindeyken tutunması ve " + fmtP(tgt) + " yönüne dönmesi",
         iptal: "duvarın çekilmesi ya da yenip dolmaması ve fiyatın " + fmtP(nb) + " altında kalması",
-        entry: fmtP(P) + " – " + fmtP(P + buf * 4) + " (duvar üstü tepki bölgesi)",
-        stop: fmtP(Math.min(nb, P - buf * 4)) + " altı",
-        target: fmtP(tgt),
-        prob: probText(pk)
+        entry: sig ? sig.entry : (fmtP(P) + " – " + fmtP(P + buf * 4) + " (duvar üstü tepki bölgesi)"),
+        stop: sig ? sig.stop : (fmtP(Math.min(nb, P - buf * 4)) + " altı"),
+        target: sig ? sig.target : fmtP(tgt),
+        prob: sig ? sig.evidence.text : probText(pk)
       });
     }
     if (asks.length) {
       var w2 = asks[0], P2 = w2.price, na = nextAbove(P2), tgt2 = bids.length ? bids[0].price : nextBelow(px);
       var oc2 = recentOutcome("ask", P2);
-      var scen2 = "Fiyat " + fmtP(P2) + " seviyesine çıkar ve satış duvarı (" + fmtQ(w2.curQty) + " " + base() + ") yerinde kalır ya da yenip yeniden dolarsa aşağı tepki olasılığı artar; duvar çekilir ya da dolmadan yenirse " + fmtP(na) + " üstü açılır.";
+      var sig2 = (oc2 && oc2.signal) || w2.signal || null;
+      var wInfo2 = fmtWallInfo(w2);
+      var eatTxt2 = "erime " + fmtQ(w2.eatRate || 0) + " " + base() + "/sn · son " + (w2.eatWindowSec || 8) + " sn −%" + (w2.gonePctRecent || 0) + " · " + (w2.refills || 0) + " dolum";
+      var scen2 = "Satış duvarı (" + wInfo2 + "; " + eatTxt2 + "). Fiyat " + fmtP(P2) + " seviyesine çıkar ve duvar emilimle tutunursa SHORT, yenip kırılırsa LONG senaryosu izlenir.";
       if (oc2) scen2 = "Son okuma: " + oc2.comment.text + " " + scen2;
       var kind2 = oc2 ? oc2.kind : (w2.outcome || "");
       var pk2 = kind2 === "absorption" || kind2 === "holding" ? brainLabels[kind2] : (gzCfg.labels && gzCfg.labels.resistance_hold);
       levels.push({
         role: "Direnç", price: P2, lo: P2 - buf * 2, hi: P2 + buf * 2, color: "#f472b6",
         panel: "Order Book", panelBtn: "ob-toggle", panelId: "stx-ob-panel",
-        source: "Order Book Yorum Beyni · satış duvarı" + (kind2 ? " · " + ((brainLabels[kind2] && brainLabels[kind2].label) || kind2) : ""),
+        source: "Order Book Yorum Beyni · " + wInfo2 + (kind2 ? " · " + ((brainLabels[kind2] && brainLabels[kind2].label) || kind2) : ""),
+        signal: sig2,
         scenario: scen2,
         teyit: "fiyatın " + fmtP(P2) + " civarında duvar yerindeyken geri çevrilmesi ve " + fmtP(tgt2) + " yönüne dönmesi",
         iptal: "duvarın çekilmesi ya da yenip dolmaması ve fiyatın " + fmtP(na) + " üstünde kalması",
-        entry: fmtP(P2 - buf * 4) + " – " + fmtP(P2) + " (duvar altı tepki bölgesi)",
-        stop: fmtP(Math.max(na, P2 + buf * 4)) + " üstü",
-        target: fmtP(tgt2),
-        prob: probText(pk2)
+        entry: sig2 ? sig2.entry : (fmtP(P2 - buf * 4) + " – " + fmtP(P2) + " (duvar altı tepki bölgesi)"),
+        stop: sig2 ? sig2.stop : (fmtP(Math.max(na, P2 + buf * 4)) + " üstü"),
+        target: sig2 ? sig2.target : fmtP(tgt2),
+        prob: sig2 ? sig2.evidence.text : probText(pk2)
       });
     }
     // liquidity magnet: nearest of short/long liq zones
@@ -483,6 +500,7 @@
         "<button type='button' class='stx-gz-plink' data-gz-panel='" + lv.panelBtn + "' data-gz-panelid='" + lv.panelId + "'>" + esc(lv.panel) + "</button>" +
         "<b class='stx-gz-prob'>" + esc(lv.prob) + "</b></div>" +
         "<div class='stx-gz-src'>" + esc(lv.source) + "</div>" +
+        (lv.signal ? "<div class='stx-gz-sig " + (lv.signal.direction === "LONG" ? "long" : "short") + "'><b>" + esc(lv.signal.headline) + "</b> <span>kâğıt üzerinde</span><br><small>" + esc(lv.signal.triggerValues) + "</small><br><i>" + esc(lv.signal.mechanism) + "</i></div>" : "") +
         "<div class='stx-gz-scn'>" + esc(lv.scenario) + "</div>" +
         "<div class='stx-gz-ti'><span><b>Teyit:</b> " + esc(lv.teyit) + "</span><span><b>İptal:</b> " + esc(lv.iptal) + "</span></div>" +
         "<div class='stx-gz-plan'><span><b>Giriş bölgesi:</b> " + esc(lv.entry) + "</span><span><b>Stop:</b> " + esc(lv.stop) + "</span><span><b>Hedef:</b> " + esc(lv.target) + "</span></div>" +
@@ -490,7 +508,9 @@
     }).join("") : "<div class='stx-gz-muted'>Şu an belirgin bir seviye yok; emir defteri duvarları okunuyor…</div>";
 
     var evHtml = br.events.length ? "<div class='stx-gz-evs'>" + br.events.slice(0, 2).map(function (e) {
-      return "<div>" + esc(e.comment.text) + " <em>(" + esc(e.comment.prob) + ")</em></div>";
+      var sg = e.signal || (e.comment && e.comment.signal);
+      var pre = sg ? "<b>" + esc(sg.headline) + "</b> (kâğıt üzerinde) · " : "";
+      return "<div>" + pre + esc(e.comment.text) + " <em>(" + esc(e.comment.prob) + ")</em></div>";
     }).join("") + "</div>" : "";
 
     body.innerHTML =
@@ -514,7 +534,7 @@
       return "<div class='stx-gz-grow'><button type='button' class='stx-gz-plink' data-gz-panel='" + g[1] + "'>" + esc(g[0]) + "</button><span>" + esc(g[2]) + "</span></div>";
     }).join("") + "</details>";
   }
-  function disclaimer() { return "<div class='stx-gz-disc'>Sadece analiz / kağıt üzerinde senaryo — al-sat emri değildir.</div>"; }
+  function disclaimer() { return "<div class='stx-gz-disc'>Kâğıt üzerinde eşik bazlı analiz ve sinyaller — otomatik al-sat emri değildir.</div>"; }
 
   function boot() {
     loadRulebook().then(function () {

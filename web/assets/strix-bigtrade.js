@@ -11,7 +11,8 @@
  *    opposite side (aggressive buys into an ask wall, aggressive sells into a bid wall) is a
  *    "Duvara çarptı" hit. After a short window the hit gets an outcome from live book changes:
  *    Emilim / Duvar tutuyor / Kırıldı / Duvar çekildi (blöf) / Belirsiz.
- *  - Outcome probabilities are heuristic estimates ("tahmini · kanıtlanmamış"), never a signal.
+ *  - Outcomes emit explicit paper signals (LONG/SHORT, kâğıt üzerinde) with measured-only evidence
+ *    from strix-ob-rulebook.json (no guessed probabilities). Live WS trades also feed OB Brain.
  *  - Panel starts closed; nothing is fetched or drawn while it is closed.
  */
 (function () {
@@ -123,6 +124,10 @@
     S.tradesSeen++;
     S.lastPrice = tr.p;
     addDelta(tr);
+    if (tr.venue === "binance" && !tr.seeded) {
+      var br = brain();
+      if (br && br.ingestTrade) br.ingestTrade({ sym: S.sym, t: tr.t, p: tr.p, q: tr.q, buy: tr.buy });
+    }
     var o = S.open[tr.venue];
     // same aggressor, gap <= burst window, and the whole burst stays short (max 4x window, >= 1 s)
     if (o && o.buy === tr.buy && tr.t - o.t1 <= cfg.burstMs && tr.t - o.t0 <= Math.max(1000, cfg.burstMs * 4)) {
@@ -247,8 +252,10 @@
       pMin: b.pMin, pMax: b.pMax, price: b.buy ? b.pMax : b.pMin,
       wallQty0: Math.max(w.curQty || 0, sizeNow || 0, w.engagedAt ? 0 : (w.peakQty || 0) * 0.5),
       wallPeak: Math.max(w.peakQty || 0, w.sizeBefore || 0),
+      wallMedianMult: Math.max(w.peakMedianMult || 0, w.medianMult || 0),
+      eatRate: w.eatRate || 0, gonePctRecent: w.gonePctRecent || 0, refills: w.refills || 0,
       minQty: sizeNow == null ? (w.curQty || 0) : sizeNow,
-      outcome: "", outcomeTs: 0, detail: "", simulated: !!b.simulated
+      outcome: "", outcomeTs: 0, signal: null, detail: "", simulated: !!b.simulated
     };
     b.hit = hit;
     S.hits.unshift(hit);
@@ -264,22 +271,16 @@
     bluff: { label: "Duvar çekildi (blöf)", kind: "bluff", color: "#a78bfa" },
     unclear: { label: "Belirsiz", kind: "", color: "#94a3b8" }
   };
-  function probText(kind) {
-    if (!kind) return "tahmini · kanıtlanmamış";
+  function probText(kind, setupKey) {
     try {
-      var rb = brain() && brain().rulebook && brain().rulebook();
-      var L = rb && rb.labels && rb.labels[kind];
-      if (L) {
-        var m = L.measured || {};
-        if (typeof m.hitRate === "number" && isFinite(m.hitRate) && Number(m.samples) > 0) {
-          var hp = m.hitRate > 1 ? m.hitRate : m.hitRate * 100;
-          return "ölçülen %" + Math.round(hp) + " (n=" + Number(m.samples) + ")";
-        }
-        var p = Number(L.probability);
-        if (isFinite(p)) { if (p <= 1) p *= 100; return "tahmini %" + Math.round(p) + " · kanıtlanmamış"; }
+      var b = brain();
+      if (b && b.rulebook && b.evidenceInfo) {
+        var rb = b.rulebook();
+        if (setupKey && rb && rb.setups && rb.setups[setupKey]) return b.evidenceInfo(rb.setups[setupKey]).text;
+        if (kind && rb && rb.labels && rb.labels[kind]) return b.evidenceInfo(rb.labels[kind]).text;
       }
     } catch (e) {}
-    return "tahmini · kanıtlanmamış";
+    return "veri birikiyor (n=0)";
   }
 
   function resolveHits() {
@@ -324,6 +325,21 @@
   }
   function setOutcome(h, kind, now, detail) {
     h.outcome = kind; h.outcomeTs = now; h.detail = detail || "";
+    var b = brain();
+    if (b && b.evaluateSignal && kind && kind !== "unclear") {
+      var walls = liveWalls();
+      var w = null;
+      for (var i = 0; i < walls.length; i++) if (walls[i].key === h.wallKey) { w = walls[i]; break; }
+      var fakeW = w || {
+        side: h.wallSide, price: h.wallPrice, sizeBefore: h.wallQty0, peakQty: h.wallPeak,
+        curQty: h.minQty, medianMult: h.wallMedianMult, peakMedianMult: h.wallMedianMult,
+        traded: h.qty, refills: h.refills || 0, fastRefills: 0, eatRate: h.eatRate || 0
+      };
+      h.eatRate = fakeW.eatRate || h.eatRate || 0;
+      h.gonePctRecent = fakeW.gonePctRecent || h.gonePctRecent || 0;
+      h.refills = fakeW.refills || h.refills || 0;
+      h.signal = b.evaluateSignal(fakeW, kind);
+    }
     S.panelSig = "";
     feedAsistan(h, "outcome");
   }
@@ -338,11 +354,13 @@
     var txt;
     if (phase === "hit" || !h.outcome) {
       txt = "Big Trade " + fmtUsd(h.usd) + " " + (h.buy ? "agresif alış" : "agresif satış") + " " + fmtP(h.wallPrice) + " " + sideTxt + " çarptı, sonuç bekleniyor.";
+    } else if (h.signal) {
+      txt = h.signal.headline + " (kâğıt üzerinde) · " + fmtUsd(h.usd) + " → " + fmtP(h.wallPrice) + " " + sideTxt + ": " + OUT[h.outcome].label + ". " + h.signal.mechanism;
     } else {
       txt = "Big Trade " + fmtUsd(h.usd) + " → " + fmtP(h.wallPrice) + " " + sideTxt + " çarptı: " + OUT[h.outcome].label + ".";
     }
     S.apLast = now;
-    S.apLine = { id: h.id, phase: h.outcome ? "outcome" : "hit", ts: now, text: txt, prob: probText(h.outcome ? OUT[h.outcome].kind : "") };
+    S.apLine = { id: h.id, phase: h.outcome ? "outcome" : "hit", ts: now, text: txt, prob: h.signal ? h.signal.evidence.text : probText(h.outcome ? OUT[h.outcome].kind : "") };
   }
   function renderAsistan() {
     var card = document.getElementById("stx-ap-card");
@@ -506,7 +524,7 @@
       var lastLive = S.firstLiveId || Infinity;
       arr.forEach(function (a) {
         if (S.firstLiveT && Number(a.T) >= S.firstLiveT) return;
-        onTrade({ t: Number(a.T), p: parseFloat(a.p), q: parseFloat(a.q), buy: !a.m, venue: "binance" });
+        onTrade({ t: Number(a.T), p: parseFloat(a.p), q: parseFloat(a.q), buy: !a.m, venue: "binance", seeded: true });
       });
       var o = S.open.binance; if (o) closeBurst(o);
       recomputeThreshold();
@@ -758,7 +776,7 @@
       "<div class='stx-bt-hits' data-bt-hits></div>" +
       "<div class='stx-bt-sec'>Son büyük işlemler</div>" +
       "<div class='stx-bt-recent' data-bt-recent></div>" +
-      "<div class='stx-bt-note'>Duvarlar Order Book <b>Yorum Beyni</b>'nin izlediği duvarlardır (ayrı duvar tespiti yok). Sonuçlar canlı defter değişimine göre verilir; olasılıklar <b>tahmini · kanıtlanmamış</b>. Al-sat sinyali değildir.</div>" +
+      "<div class='stx-bt-note'>Duvarlar Order Book <b>Yorum Beyni</b>'nin izlediği duvarlardır (ayrı duvar tespiti yok). Canlı işlem akışı erime hızını besler; sinyaller <b>kâğıt üzerinde</b> eşik bazlıdır ve kanıt oranı yalnızca ölçülen veriyle gösterilir.</div>" +
       "</div>";
     document.body.appendChild(panel);
     body = panel.querySelector(".stx-bt-body");
@@ -840,14 +858,24 @@
       " · işlem " + S.tradesSeen.toLocaleString("tr-TR") + " · büyük " + S.bursts.length;
     var hits = S.hits.length ? S.hits.slice(0, 15).map(function (h) {
       var oc = h.outcome ? OUT[h.outcome] : null;
-      var res = oc ? "<span class='stx-bt-oc' style='color:" + oc.color + "'>" + esc(oc.label) + "</span> <em>(" + esc(probText(oc.kind)) + ")</em>"
+      var evTxt = h.signal ? h.signal.evidence.text : (oc ? probText(oc.kind) : "veri birikiyor (n=0)");
+      var res = oc ? "<span class='stx-bt-oc' style='color:" + oc.color + "'>" + esc(oc.label) + "</span> <em>(" + esc(evTxt) + ")</em>"
                    : "<span class='stx-bt-oc wait'>sonuç bekleniyor…</span>";
+      var refQ = Math.max(h.wallQty0, h.wallPeak * 0.5);
+      var wSz = (brain() && brain().fmtWallSize) ? brain().fmtWallSize(refQ, h.wallPrice, h.wallMedianMult, unit) : (fmtQ(refQ) + " " + unit);
+      var sigHtml = h.signal ? ("<div class='stx-bt-sig " + (h.signal.direction === "LONG" ? "long" : "short") + "'>" +
+        "<b>" + esc(h.signal.headline) + "</b> <span>kâğıt üzerinde</span>" +
+        "<div class='stx-bt-sig-m'>" + esc(h.signal.mechanism) + "</div>" +
+        "<div class='stx-bt-sig-p'><b>Giriş:</b> " + esc(h.signal.entry) + " · <b>Stop:</b> " + esc(h.signal.stop) + " · <b>Hedef:</b> " + esc(h.signal.target) + "</div>" +
+        "</div>") : "";
+      var spd = (h.eatRate > 0.01 || h.gonePctRecent > 0 || h.refills > 0) ? (" · erime " + fmtQ(h.eatRate || 0) + " " + unit + "/sn · −%" + (h.gonePctRecent || 0) + " · " + (h.refills || 0) + " dolum") : "";
       return "<div class='stx-bt-hit " + (h.buy ? "buy" : "sell") + "'>" +
         "<div><i>" + esc(clock(h.t)) + "</i> <b class='stx-bt-flag'>Duvara çarptı</b> · " + fmtUsd(h.usd) + " " +
         (h.buy ? "agresif alış" : "agresif satış") + (h.parts > 1 ? " (" + h.parts + " patlama)" : "") +
         (h.venue !== "binance" ? " · " + esc(h.venue) : "") + (h.simulated ? " · <u>test</u>" : "") + "</div>" +
-        "<div>" + (h.wallSide === "ask" ? "Satış duvarı" : "Alış duvarı") + " <b>" + fmtP(h.wallPrice) + "</b> · duvar önce " +
-        fmtQ(Math.max(h.wallQty0, h.wallPeak * 0.5)) + " " + esc(unit) + " → " + res + "</div>" +
+        "<div>" + (h.wallSide === "ask" ? "Satış duvarı" : "Alış duvarı") + " <b>" + fmtP(h.wallPrice) + "</b> · " +
+        esc(wSz) + esc(spd) + " → " + res + "</div>" +
+        sigHtml +
         (h.detail ? "<div class='stx-bt-det'>" + esc(h.detail) + "</div>" : "") + "</div>";
     }).join("") : "<div class='stx-bt-empty'>Henüz duvara çarpan büyük işlem yok. Büyük bir işlem Yorum Beyni'nin izlediği bir duvarın fiyatına ulaşınca burada görünür.</div>";
     var recent = S.bursts.filter(function (b) { return b.big && (S.thr <= 0 || b.usd >= S.thr); }).slice(-8).reverse().map(function (b) {

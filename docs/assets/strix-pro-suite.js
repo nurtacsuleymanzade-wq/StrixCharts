@@ -2609,8 +2609,8 @@
       title: "Order Book", defLeft: 14, defTopExtra: 0,
       body:
         "<div class='stx-ob-tools'>" +
-        "<label>Gruplama <select data-ob-group>" + groups.map(function (m) { return "<option value='" + m + "'>" + m + "× tick</option>"; }).join("") + "</select></label>" +
-        "<label title='Medyan seviye büyüklüğünün kaç katından büyük emirler duvar sayılsın'>Duvar <select data-ob-wall>" + [3, 4, 5, 8].map(function (m) { return "<option value='" + m + "'>" + m + "× medyan</option>"; }).join("") + "</select></label>" +
+        "<label title='Fiyat kademelerini birleştirir: örn. 2× tick her 2 fiyat adımını tek satırda toplar, defteri sadeleştirir.'>Gruplama <span class='stx-ob-tip' title='Fiyat kademelerini birleştirir: örn. 2× tick her 2 fiyat adımını tek satırda toplar, defteri sadeleştirir.'>?</span> <select data-ob-group title='2× tick = 2 fiyat adımı tek satırda toplanır'>" + groups.map(function (m) { return "<option value='" + m + "'>" + m + "× tick</option>"; }).join("") + "</select></label>" +
+        "<label title='Ortanca (medyan) kademe büyüklüğünün kaç katı emir duvar sayılsın: örn. 4× medyan = normal kademenin en az 4 katı büyük emir.'>Duvar <span class='stx-ob-tip' title='Ortanca (medyan) kademe büyüklüğünün kaç katı emir duvar sayılsın: örn. 4× medyan = normal kademenin en az 4 katı büyük emir.'>?</span> <select data-ob-wall title='4× medyan = ortanca kademenin en az 4 katı emir duvar sayılır'>" + [3, 4, 5, 8].map(function (m) { return "<option value='" + m + "'>" + m + "× medyan</option>"; }).join("") + "</select></label>" +
         "<span class='stx-ob-status' data-ob-status>kapalı</span>" +
         "</div>" +
         "<div class='stx-ob-imb' data-ob-imb></div>" +

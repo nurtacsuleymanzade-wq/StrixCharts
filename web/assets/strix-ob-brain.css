@@ -1,26 +1,43 @@
-
-/* Order Book Yorum Beyni (wall interpreter) */
+/* Order Book Yorum Beyni · Duvar Okuması & Eşik Bazlı Sinyaller */
 .stx-obw-box { border-top: 1px dashed #2b3a55; padding-top: 6px; margin-top: 6px; font-size: 10.5px; }
 .stx-obw-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 800; color: #f8fafc; margin-bottom: 4px; }
-.stx-obw-tag { font-size: 9px; color: #fcd34d; background: #1e293b; padding: 1px 5px; border-radius: 4px; font-weight: 700; white-space: nowrap; }
+.stx-obw-tag { font-size: 9px; color: #7dd3fc; background: #1e293b; padding: 1px 5px; border-radius: 4px; font-weight: 700; white-space: nowrap; }
 .stx-obw-muted { color: #64748b; line-height: 1.35; }
 .stx-obw-noev { margin-top: 4px; }
-.stx-obw-c { border-left: 3px solid #38bdf8; background: rgba(30, 41, 59, 0.55); border-radius: 4px; padding: 4px 6px; margin-top: 4px; line-height: 1.38; color: #dbe4f0; }
+.stx-obw-c { border-left: 3px solid #38bdf8; background: rgba(30, 41, 59, 0.55); border-radius: 4px; padding: 5px 7px; margin-top: 4px; line-height: 1.38; color: #dbe4f0; }
 .stx-obw-c.hold { border-left-color: #34d399; }
 .stx-obw-c.brk { border-left-color: #f472b6; }
 .stx-obw-c.bluff { border-left-color: #fbbf24; }
 .stx-obw-h { display: flex; justify-content: space-between; gap: 6px; font-size: 9.5px; color: #94a3b8; font-weight: 700; margin-bottom: 2px; }
-.stx-obw-h b { color: #fcd34d; font-weight: 700; white-space: nowrap; }
+.stx-obw-h b { color: #cbd5e1; font-weight: 700; white-space: nowrap; }
+.stx-obw-sig { margin: 3px 0 4px; padding: 4px 6px; border-radius: 4px; background: rgba(15, 23, 42, 0.7); border: 1px solid #2b3a55; }
+.stx-obw-sig.long { border-color: rgba(34, 197, 94, 0.45); }
+.stx-obw-sig.short { border-color: rgba(239, 68, 68, 0.45); }
+.stx-obw-sig-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 2px; }
+.stx-obw-sig-badge { font-weight: 800; font-size: 10.5px; }
+.stx-obw-sig-badge.long { color: #4ade80; }
+.stx-obw-sig-badge.short { color: #f87171; }
+.stx-obw-paper { font-size: 9px; color: #93c5fd; background: rgba(30, 58, 138, 0.45); padding: 1px 5px; border-radius: 4px; font-weight: 700; }
+.stx-obw-sig-vals { font-size: 10px; color: #fde68a; font-weight: 700; }
+.stx-obw-sig-mech { font-size: 10px; color: #cbd5e1; margin-top: 2px; font-style: italic; }
+.stx-obw-sig-plan { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 3px; font-size: 10px; color: #93c5fd; }
+.stx-obw-sig-plan b { color: #e2e8f0; }
+.stx-obw-sig-ev { font-size: 9.5px; color: #94a3b8; margin-top: 2px; }
 .stx-obw-s { color: #93c5fd; font-size: 10px; margin-top: 2px; }
 .stx-obw-ti { display: flex; flex-direction: column; gap: 1px; margin-top: 3px; font-size: 10px; color: #cbd5e1; }
 .stx-obw-ti b { color: #e2e8f0; }
-.stx-obw-walls { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; font-size: 9.5px; color: #94a3b8; }
+.stx-obw-walls { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; font-size: 9.5px; color: #94a3b8; }
+.stx-obw-walls span { padding: 2px 4px; border-radius: 4px; background: rgba(15, 23, 42, 0.45); }
+.stx-obw-walls span i { font-style: normal; color: #94a3b8; font-size: 9px; }
+.stx-obw-walls span.melting { background: rgba(239, 68, 68, 0.14); border-left: 2px solid #f59e0b; }
+.stx-obw-walls span.melting i { color: #fcd34d; font-weight: 700; }
 .stx-obw-walls .bid { color: #6ee7b7; }
 .stx-obw-walls .ask { color: #f9a8d4; }
 .stx-obw-evhead { font-size: 9.5px; font-weight: 700; color: #94a3b8; margin-top: 6px; }
 .stx-obw-ap { margin-top: 8px; border-top: 1px dashed #2b3a55; padding-top: 6px; font-size: 11px; color: #dbe4f0; }
 .stx-obw-ap-t { font-weight: 800; color: #f8fafc; display: flex; justify-content: space-between; margin-bottom: 3px; }
-.stx-obw-ap-t span { font-size: 9px; color: #fcd34d; font-weight: 700; }
+.stx-obw-ap-t span { font-size: 9px; color: #7dd3fc; font-weight: 700; }
 .stx-obw-ap-l { line-height: 1.4; margin-top: 3px; }
 .stx-obw-ap-l i { color: #64748b; font-style: normal; }
-.stx-obw-ap-l em { color: #fcd34d; font-style: normal; font-size: 10px; }
+.stx-obw-ap-l em { color: #cbd5e1; font-style: normal; font-size: 10px; }
+.stx-obw-ap-m { color: #94a3b8; font-size: 10px; font-style: italic; }

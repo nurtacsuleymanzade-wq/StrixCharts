@@ -585,3 +585,5 @@ body.stx-topbar-collapsed .stx-topbar-toggle {
 .stx-zn-manual-det summary { cursor: pointer; font-size: 10.5px; font-weight: 700; color: #94a3b8; user-select: none; }
 .stx-zn-manual-det[open] summary { color: #e2e8f0; margin-bottom: 6px; }
 #stx-vp-zones-canvas { z-index: 2; }
+
+.stx-ob-tip { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 50%; background: #1e293b; border: 1px solid #475569; color: #93c5fd; font-size: 9px; font-weight: 800; cursor: help; margin: 0 2px; }
