@@ -451,3 +451,46 @@ condition this is not "open source" in the official sense.
 
 Charts by [TradingView Lightweight Charts](https://www.tradingview.com/lightweight-charts/) (Apache License 2.0,
 © TradingView, Inc.).
+
+## Order Book Yorum Beyni (wall interpreter)
+
+`docs/assets/strix-ob-brain.js` (+ `strix-ob-brain.css`) adds a "Yorum Beyni · Duvar Okuması" block
+inside the existing floating Order Book panel, right under "Yorum & Derinlik Tespitleri", and feeds the
+same comments into the Asistan+ card (rate-limited, default at most one update per 60 s).
+
+It polls Binance USDT-M `depth?limit=1000` every 2 s and `aggTrades` every 1.5 s while the Order Book
+panel or Asistan+ is open. Large walls are single price levels at least `wallQuantileMult` × the
+`wallQuantile` level size (and at least `wallMinBtc`); wall size is the liquidity within ±`clusterUsd`
+of that price. Only the `maxWallsPerSide` largest walls per side are tracked.
+
+Readings:
+- Setup reading (before price reaches a wall): scenario for the nearest big bid and ask wall.
+- Outcome reading: `bluff` (wall pulled/shrank before or as price arrived, without being traded),
+  `absorption` (wall traded into but held or refilled and price did not pass), `holding` (price reached
+  the wall and it is still there), `broken` (wall eaten by aggressive trades, not refilled, price through).
+
+Every comment gives Teyit (confirmation) and İptal (invalidation) with concrete prices, and a probability
+marked "tahmini · kanıtlanmamış". These are not buy/sell signals.
+
+### Rulebook format (`docs/assets/strix-ob-rulebook.json`)
+
+All probabilities and detection thresholds live in this one file.
+
+```json
+{
+  "version": 1,
+  "labels": {
+    "absorption": {
+      "label": "Emilim (absorpsiyon)",
+      "probability": 0.62,
+      "measured": { "hitRate": null, "samples": 0, "horizonSec": null, "source": null }
+    }
+  },
+  "thresholds": { "pullFrac": 0.35, "absorbHoldFrac": 0.45, "brokenMinTradedFrac": 0.3 }
+}
+```
+
+Labels: `bluff`, `absorption`, `broken`, `holding`. Probabilities are fractions from 0 to 1.
+When `measured.hitRate` (0..1) is set and `measured.samples` > 0, the UI shows
+"ölçülen %X (n=N)" instead of "tahmini %X · kanıtlanmamış". A measured rulebook can therefore
+replace the heuristic numbers without any code change. Keep `web/assets/` in sync with `docs/assets/`.

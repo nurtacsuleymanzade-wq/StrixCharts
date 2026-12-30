@@ -1,0 +1,26 @@
+
+/* Order Book Yorum Beyni (wall interpreter) */
+.stx-obw-box { border-top: 1px dashed #2b3a55; padding-top: 6px; margin-top: 6px; font-size: 10.5px; }
+.stx-obw-title { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 800; color: #f8fafc; margin-bottom: 4px; }
+.stx-obw-tag { font-size: 9px; color: #fcd34d; background: #1e293b; padding: 1px 5px; border-radius: 4px; font-weight: 700; white-space: nowrap; }
+.stx-obw-muted { color: #64748b; line-height: 1.35; }
+.stx-obw-noev { margin-top: 4px; }
+.stx-obw-c { border-left: 3px solid #38bdf8; background: rgba(30, 41, 59, 0.55); border-radius: 4px; padding: 4px 6px; margin-top: 4px; line-height: 1.38; color: #dbe4f0; }
+.stx-obw-c.hold { border-left-color: #34d399; }
+.stx-obw-c.brk { border-left-color: #f472b6; }
+.stx-obw-c.bluff { border-left-color: #fbbf24; }
+.stx-obw-h { display: flex; justify-content: space-between; gap: 6px; font-size: 9.5px; color: #94a3b8; font-weight: 700; margin-bottom: 2px; }
+.stx-obw-h b { color: #fcd34d; font-weight: 700; white-space: nowrap; }
+.stx-obw-s { color: #93c5fd; font-size: 10px; margin-top: 2px; }
+.stx-obw-ti { display: flex; flex-direction: column; gap: 1px; margin-top: 3px; font-size: 10px; color: #cbd5e1; }
+.stx-obw-ti b { color: #e2e8f0; }
+.stx-obw-walls { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; font-size: 9.5px; color: #94a3b8; }
+.stx-obw-walls .bid { color: #6ee7b7; }
+.stx-obw-walls .ask { color: #f9a8d4; }
+.stx-obw-evhead { font-size: 9.5px; font-weight: 700; color: #94a3b8; margin-top: 6px; }
+.stx-obw-ap { margin-top: 8px; border-top: 1px dashed #2b3a55; padding-top: 6px; font-size: 11px; color: #dbe4f0; }
+.stx-obw-ap-t { font-weight: 800; color: #f8fafc; display: flex; justify-content: space-between; margin-bottom: 3px; }
+.stx-obw-ap-t span { font-size: 9px; color: #fcd34d; font-weight: 700; }
+.stx-obw-ap-l { line-height: 1.4; margin-top: 3px; }
+.stx-obw-ap-l i { color: #64748b; font-style: normal; }
+.stx-obw-ap-l em { color: #fcd34d; font-style: normal; font-size: 10px; }

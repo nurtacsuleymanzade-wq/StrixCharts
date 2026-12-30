@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "updated": "2026-12-30",
+  "source": "heuristic defaults (not measured)",
+  "note": "Probabilities are fractions 0..1. When a label has measured.hitRate (0..1) and measured.samples > 0, the UI shows the measured rate instead of the heuristic probability.",
+  "labels": {
+    "bluff": {
+      "label": "Sahte duvar (blöf)",
+      "meaning": "Wall pulled/shrank sharply before price reached it; real intent may be the opposite side.",
+      "probability": 0.58,
+      "measured": {
+        "hitRate": null,
+        "samples": 0,
+        "horizonSec": null,
+        "source": null
+      }
+    },
+    "absorption": {
+      "label": "Emilim (absorpsiyon)",
+      "meaning": "Wall traded into but kept refilling / holding while price could not pass; reversal likely.",
+      "probability": 0.62,
+      "measured": {
+        "hitRate": null,
+        "samples": 0,
+        "horizonSec": null,
+        "source": null
+      }
+    },
+    "broken": {
+      "label": "Savunma kırıldı",
+      "meaning": "Wall eaten and not refilled; continuation through the level likely.",
+      "probability": 0.6,
+      "measured": {
+        "hitRate": null,
+        "samples": 0,
+        "horizonSec": null,
+        "source": null
+      }
+    },
+    "holding": {
+      "label": "Duvar tutuyor",
+      "meaning": "Price reached the wall and it is still largely in place, little aggressive volume so far.",
+      "probability": 0.55,
+      "measured": {
+        "hitRate": null,
+        "samples": 0,
+        "horizonSec": null,
+        "source": null
+      }
+    }
+  },
+  "thresholds": {
+    "wallQuantile": 0.9,
+    "wallQuantileMult": 4,
+    "wallMinBtc": 3,
+    "clusterUsd": 2,
+    "trackRangePct": 0.45,
+    "approachPct": 0.06,
+    "engageUsd": 1.5,
+    "minWallAgeMs": 8000,
+    "pullFrac": 0.35,
+    "pullMaxTradedFrac": 0.25,
+    "absorbMinTradedFrac": 0.15,
+    "absorbHoldFrac": 0.45,
+    "refillDropFrac": 0.7,
+    "refillRecoverFrac": 0.85,
+    "breakRemainFrac": 0.3,
+    "breakThroughUsd": 3,
+    "resolveAfterMs": 90000,
+    "forgetAfterMs": 20000,
+    "eventKeepMs": 600000,
+    "panelCooldownMs": 20000,
+    "asistanCooldownMs": 60000,
+    "asistanMaxAgeMs": 300000,
+    "maxWallsPerSide": 3,
+    "brokenMinTradedFrac": 0.3
+  }
+}
