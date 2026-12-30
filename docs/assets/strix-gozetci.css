@@ -1,0 +1,38 @@
+
+/* Gözetçi opening watcher */
+#stx-gz-toggle { position: fixed; left: 12px; z-index: 94; background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 999px; padding: 5px 11px; font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+#stx-gz-toggle.active { border-color: #38bdf8; color: #7dd3fc; }
+#stx-gz-card { position: fixed; left: 12px; z-index: 95; width: 400px; max-width: calc(100vw - 20px); max-height: min(78vh, 760px); display: flex; flex-direction: column; background: rgba(12, 17, 28, 0.97); color: #e2e8f0; border: 1px solid #2e3b50; border-radius: 12px; box-shadow: 0 18px 44px rgba(0,0,0,.65); font-size: 11.5px; }
+#stx-gz-card.hidden { display: none; }
+.stx-gz-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-bottom: 1px solid #232d40; }
+.stx-gz-title { font-weight: 800; font-size: 13px; }
+.stx-gz-title span { color: #93c5fd; font-size: 11px; margin-left: 4px; }
+.stx-gz-acts button { background: transparent; color: #cbd5e1; border: none; cursor: pointer; font-size: 14px; padding: 2px 6px; }
+.stx-gz-body { padding: 8px 10px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.stx-gz-hello { line-height: 1.4; color: #dbe4f0; }
+.stx-gz-sec { margin-top: 6px; font-weight: 800; color: #f8fafc; border-top: 1px dashed #2b3a55; padding-top: 5px; }
+.stx-gz-sec small { font-weight: 500; color: #94a3b8; }
+.stx-gz-row { display: flex; gap: 6px; align-items: baseline; line-height: 1.35; }
+.stx-gz-k { flex: none; width: 86px; color: #94a3b8; font-weight: 700; }
+.stx-gz-v { flex: 1; color: #dbe4f0; }
+.stx-gz-plink { flex: none; background: #1e293b; color: #7dd3fc; border: 1px solid #334155; border-radius: 5px; font-size: 10px; padding: 1px 6px; cursor: pointer; }
+.stx-gz-evs { margin-left: 92px; color: #cbd5e1; font-size: 10.5px; line-height: 1.35; }
+.stx-gz-evs em { color: #fcd34d; font-style: normal; }
+.stx-gz-lv { border-left: 3px solid #38bdf8; background: rgba(30,41,59,.55); border-radius: 5px; padding: 5px 7px; margin-top: 4px; line-height: 1.38; }
+.stx-gz-lv-h { display: flex; gap: 6px; align-items: center; }
+.stx-gz-lvbtn { background: transparent; border: none; color: #f8fafc; font-weight: 800; cursor: pointer; padding: 0; font-size: 12px; }
+.stx-gz-lvbtn:hover { text-decoration: underline; }
+.stx-gz-prob { margin-left: auto; color: #fcd34d; font-size: 10px; }
+.stx-gz-src { color: #94a3b8; font-size: 10px; }
+.stx-gz-ti, .stx-gz-plan { display: flex; flex-direction: column; gap: 1px; margin-top: 3px; font-size: 10.5px; color: #cbd5e1; }
+.stx-gz-plan { flex-direction: row; flex-wrap: wrap; gap: 8px; color: #93c5fd; }
+.stx-gz-guide { margin-top: 6px; }
+.stx-gz-guide summary { cursor: pointer; font-weight: 800; color: #f8fafc; }
+.stx-gz-grow { display: flex; gap: 6px; align-items: baseline; margin-top: 3px; line-height: 1.35; }
+.stx-gz-grow .stx-gz-plink { min-width: 92px; text-align: left; }
+.stx-gz-disc { margin-top: 6px; color: #fca5a5; font-size: 10.5px; }
+.stx-gz-foot, .stx-gz-muted { color: #64748b; font-size: 10px; }
+#stx-gz-chart-tag { position: fixed; z-index: 96; background: rgba(15,23,42,.92); color: #f8fafc; border: 1px solid #38bdf8; border-radius: 6px; padding: 3px 7px; font-size: 11px; pointer-events: none; }
+@keyframes stxGzFlash { 0%,100% { box-shadow: 0 0 0 0 rgba(56,189,248,0); } 30% { box-shadow: 0 0 0 3px rgba(56,189,248,.85); } }
+.stx-gz-flash { animation: stxGzFlash 1.2s ease-in-out 2; }
+.stx-gz-panel-flash { animation: stxGzFlash 0.8s ease-in-out 3; }

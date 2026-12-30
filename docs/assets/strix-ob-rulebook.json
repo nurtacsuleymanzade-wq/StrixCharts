@@ -74,5 +74,40 @@
     "asistanMaxAgeMs": 300000,
     "maxWallsPerSide": 3,
     "brokenMinTradedFrac": 0.3
+  },
+  "gozetci": {
+    "note": "Opening watcher (Gözetçi) key-level scenario probabilities. Same rule as labels: measured.hitRate (0..1) with measured.samples>0 replaces the heuristic probability.",
+    "labels": {
+      "support_hold": {
+        "label": "Destek tutarsa yukarı tepki",
+        "probability": 0.56,
+        "measured": {
+          "hitRate": null,
+          "samples": 0,
+          "horizonSec": null,
+          "source": null
+        }
+      },
+      "resistance_hold": {
+        "label": "Direnç tutarsa aşağı tepki",
+        "probability": 0.56,
+        "measured": {
+          "hitRate": null,
+          "samples": 0,
+          "horizonSec": null,
+          "source": null
+        }
+      },
+      "liquidity_magnet": {
+        "label": "Likidite mıknatısı",
+        "probability": 0.52,
+        "measured": {
+          "hitRate": null,
+          "samples": 0,
+          "horizonSec": null,
+          "source": null
+        }
+      }
+    }
   }
 }

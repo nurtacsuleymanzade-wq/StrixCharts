@@ -494,3 +494,16 @@ Labels: `bluff`, `absorption`, `broken`, `holding`. Probabilities are fractions 
 When `measured.hitRate` (0..1) is set and `measured.samples` > 0, the UI shows
 "ölçülen %X (n=N)" instead of "tahmini %X · kanıtlanmamış". A measured rulebook can therefore
 replace the heuristic numbers without any code change. Keep `web/assets/` in sync with `docs/assets/`.
+
+## Gözetçi (opening watcher)
+
+`docs/assets/strix-gozetci.js` (+ `strix-gozetci.css`) shows an opening summary card on the left when the site opens.
+It is the one panel that starts open. ✕ dismisses it for the browser session and leaves a small "Gözetçi" button
+that opens it again. It reads state from `window.__strixProSuite`, `window.__strixObBrain` and the loaded candles,
+lists the market state, the 2–3 key levels to watch (scenario, Teyit, İptal, entry / stop / target, probability),
+and a short "Nereden ne yapılır?" guide. Clicking a level draws temporary price lines on the chart; clicking a panel
+name opens and flashes that panel. It refreshes every 20 s while open.
+
+Level probabilities live in `docs/assets/strix-ob-rulebook.json` under `"gozetci".labels`
+(`support_hold`, `resistance_hold`, `liquidity_magnet`), with the same `probability` / `measured` format as the
+Order Book labels. While the card is open it asks the Order Book brain to keep reading the book.

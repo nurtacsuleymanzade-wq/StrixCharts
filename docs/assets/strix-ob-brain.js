@@ -739,7 +739,7 @@
     S.depthTimer = S.tradeTimer = null;
   }
   function sync() {
-    var want = obPanelOpen() || apOpen();
+    var want = obPanelOpen() || apOpen() || !!window.__strixObBrainWanted;
     if (want) start(); else stop();
     if (obPanelOpen()) renderPanel(false);
     if (apOpen()) renderAsistan();
@@ -765,6 +765,9 @@
       rulebook: function () { return rulebook; },
       setup: function () { return buildSetupComment(); },
       events: function () { return S.events; },
+      // Gözetçi asks the brain to keep reading the book while its card is open.
+      setWanted: function (v) { window.__strixObBrainWanted = !!v; sync(); },
+      walls: function () { return Object.keys(S.walls).map(function (k) { return S.walls[k]; }); },
       setRulebook: function (rb) { if (rb && rb.labels) { rulebook = rb; rulebook.thresholds = Object.assign({}, DEFAULT_RULEBOOK.thresholds, rb.thresholds || {}); } }
     };
   }
