@@ -1,0 +1,16 @@
+/* Fixed-Range Volume Profile & TPO Drawing Tool */
+#chart canvas.stx-rp-overlay { z-index: 9; pointer-events: none; }
+#draw-range-profile.active { border-color: #38bdf8; color: #7dd3fc; background: rgba(56, 189, 248, 0.16); }
+.stx-rp-controls { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+.stx-rp-hdr { position: absolute; pointer-events: auto; display: flex; align-items: center; gap: 3px; background: rgba(12, 17, 28, 0.94); border: 1px solid #334155; border-radius: 6px; padding: 1px 4px; font-size: 10px; color: #e2e8f0; box-shadow: 0 4px 12px rgba(0,0,0,.45); user-select: none; }
+.stx-rp-hdr.selected { border-color: #facc15; }
+.stx-rp-edge, .stx-rp-drag { cursor: ew-resize; color: #94a3b8; padding: 0 2px; font-weight: 700; }
+.stx-rp-drag { cursor: move; }
+.stx-rp-edge:hover, .stx-rp-drag:hover { color: #f8fafc; }
+.stx-rp-mode { background: #0f172a; color: #38bdf8; border: 1px solid #38bdf8; border-radius: 4px; padding: 0 5px; font-size: 9.5px; font-weight: 800; cursor: pointer; }
+.stx-rp-mode.tpo { color: #a5b4fc; border-color: #818cf8; }
+.stx-rp-meta { color: #94a3b8; font-size: 9.5px; padding: 0 2px; }
+.stx-rp-del { background: transparent; border: none; color: #94a3b8; cursor: pointer; font-size: 11px; padding: 0 3px; }
+.stx-rp-del:hover { color: #f87171; }
+.stx-rp-hint { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 40; background: rgba(15, 23, 42, 0.94); border: 1px solid #38bdf8; color: #e0f2fe; border-radius: 8px; padding: 4px 10px; font-size: 11px; font-weight: 600; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.stx-rp-hint.hidden { display: none; }
